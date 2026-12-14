@@ -1,4 +1,5 @@
 import type {
+  ActiveTurnSnapshot,
   AgentDescriptor,
   AgentId,
   ApprovalRequest,
@@ -65,6 +66,12 @@ export const api = {
     return requestJson('/api/agents');
   },
 
+  probeAgent(id: AgentId): Promise<{ agent: AgentDescriptor }> {
+    return requestJson(`/api/agents/${encodeURIComponent(id)}/probe`, {
+      method: 'POST',
+    });
+  },
+
   listSessions(): Promise<{ sessions: SessionRecord[] }> {
     return requestJson('/api/sessions');
   },
@@ -86,6 +93,7 @@ export const api = {
     session: SessionRecord;
     messages: MessageRecord[];
     running: boolean;
+    activeTurn: ActiveTurnSnapshot | null;
     pendingApprovals: ApprovalRequest[];
   }> {
     return requestJson(`/api/sessions/${encodeURIComponent(id)}`);
@@ -180,12 +188,14 @@ export function subscribeSessionEvents(
     'status',
     'session_info',
     'turn_start',
+    'turn_snapshot',
     'thinking_delta',
     'text_delta',
     'tool_call',
     'approval_required',
     'approval_resolved',
     'usage',
+    'skill_map',
     'turn_done',
     'error',
   ];

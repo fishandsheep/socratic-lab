@@ -32,5 +32,29 @@ export default defineConfig({
     outDir: 'dist/web',
     emptyOutDir: true,
     target: 'esnext',
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/@xterm/')) return 'xterm';
+          if (
+            id.includes('node_modules/react-markdown') ||
+            id.includes('node_modules/remark-') ||
+            id.includes('node_modules/rehype-') ||
+            id.includes('node_modules/highlight.js') ||
+            id.includes('node_modules/lowlight') ||
+            id.includes('node_modules/unified') ||
+            id.includes('node_modules/micromark') ||
+            id.includes('node_modules/mdast') ||
+            id.includes('node_modules/hast')
+          ) {
+            return 'markdown';
+          }
+          if (id.includes('node_modules/unkernel/')) return 'unkernel';
+          if (id.includes('node_modules/react') || id.includes('node_modules/lucide-react')) {
+            return 'vendor';
+          }
+        },
+      },
+    },
   },
 });

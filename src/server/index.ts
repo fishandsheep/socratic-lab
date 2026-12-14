@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { serve } from '@hono/node-server';
 import { AuthManager, loadOrCreateAccessToken } from './auth.js';
@@ -5,6 +6,12 @@ import { LearningStore } from './db.js';
 import { AgentOrchestrator } from './agents/registry.js';
 import { LabDistroManager } from './lab.js';
 import { createApp } from './app.js';
+
+// Load local `.env` if present (does not override already-set environment variables)
+const dotenvPath = resolve(process.cwd(), '.env');
+if (existsSync(dotenvPath) && typeof process.loadEnvFile === 'function') {
+  process.loadEnvFile(dotenvPath);
+}
 
 const HOST = process.env.HOST?.trim() || '127.0.0.1';
 const PORT = Number(process.env.PORT || 3737);

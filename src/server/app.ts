@@ -101,6 +101,22 @@ export function createApp(deps: AppDependencies): Hono {
     return c.json({ agents });
   });
 
+  api.post('/agents/:id/probe', async (c) => {
+    const id = c.req.param('id') as AgentId;
+    if (!VALID_AGENTS.has(id)) {
+      return c.json({ error: 'Invalid agent id' }, 400);
+    }
+    try {
+      const agent = await orchestrator.probeAgent(id);
+      return c.json({ agent });
+    } catch (err) {
+      return c.json(
+        { error: err instanceof Error ? err.message : String(err) },
+        502,
+      );
+    }
+  });
+
   api.get('/sessions', (c) => {
     const sessions = store.listSessions();
     return c.json({ sessions });
@@ -138,10 +154,12 @@ export function createApp(deps: AppDependencies): Hono {
     }
     const messages = store.listMessages(id);
     const pendingApprovals = orchestrator.getPendingApprovals(id);
+    const activeTurn = orchestrator.getActiveTurn(id);
     return c.json({
       session,
       messages,
       running: orchestrator.isRunning(id),
+      activeTurn,
       pendingApprovals,
     });
   });

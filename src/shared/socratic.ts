@@ -2,6 +2,8 @@ import type {
   LabEnvironmentState,
   LabPresetId,
   Locale,
+  SkillItem,
+  SkillMapSnapshot,
   TutorMode,
 } from './types.js';
 
@@ -249,4 +251,100 @@ export function formatTurnPrompt(options: {
 
   sections.push(options.userText.trim());
   return sections.join('\n');
+}
+
+/**
+ * Extracts the latest structured 0-5 Skill Map from a Socratic Tutor markdown reply.
+ * Supports both English ("Topic: ... overall: 58%") and Chinese ("主题：... 总进度：58%") formats.
+ * When multiple maps appear in one reply, returns the latest complete map with deduplicated skills.
+ */
+export function parseSkillMapFromMarkdown(
+  markdown: string,
+  locale: Locale = 'zh',
+): SkillMapSnapshot | null {
+  if (!markdown) return null;
+
+  const lines = markdown.split(/\r?\n/);
+  interface MapCandidate {
+    topic: string;
+    explicitPercent: number | null;
+    skills: Map<string, SkillItem>;
+  }
+
+  const candidates: MapCandidate[] = [];
+  let current: MapCandidate = {
+    topic: '',
+    explicitPercent: null,
+    skills: new Map(),
+  };
+
+  const commitCurrent = () => {
+    if (current.skills.size > 0) {
+      candidates.push(current);
+    }
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    // Header line: "Topic: Git Internals   overall: ██████░░░░ 58%" or "主题：Git 原理  总进度 58%"
+    const headerMatch = /^(?:Topic|主题)\s*[:：]\s*(.+?)(?:\s+(?:overall|总进度|进度)\s*[:：]?\s*.*?(\d{1,3})\s*%)?$/i.exec(
+      line,
+    );
+    if (headerMatch) {
+      // Starting a new Skill Map section resets accumulated skills
+      commitCurrent();
+      current = {
+        topic: headerMatch[1].replace(/\s+(?:overall|总进度|进度).*$/i, '').trim(),
+        explicitPercent: null,
+        skills: new Map(),
+      };
+      if (headerMatch[2]) {
+        const pct = Number(headerMatch[2]);
+        if (pct >= 0 && pct <= 100) current.explicitPercent = pct;
+      }
+      continue;
+    }
+
+    // Skill row: "subskill B   [██████░░░░]  3/5  <- current focus"
+    const rowMatch = /^(.+?)\s+\[[█▓▒░#.\-=]{4,12}\]\s+(\d)\s*\/\s*(\d)(.*)$/.exec(line);
+    if (rowMatch) {
+      const name = rowMatch[1].replace(/^[-*•]\s*/, '').trim();
+      const level = Number(rowMatch[2]);
+      const maxLevel = Math.max(1, Number(rowMatch[3]));
+      const rawNote = rowMatch[4].trim();
+      const isFocus = /<-|←|current focus|当前重点|当前焦点/i.test(rawNote);
+      const cleanNote = rawNote
+        .replace(/^(?:<-|←|\*|·)\s*/, '')
+        .replace(/^(?:current focus|当前重点|当前焦点)\s*[:：·-]?\s*/i, '')
+        .trim();
+
+      if (name && level >= 0 && level <= maxLevel) {
+        current.skills.set(name, {
+          name,
+          level,
+          maxLevel,
+          note: cleanNote || undefined,
+          isFocus,
+        });
+      }
+    }
+  }
+
+  commitCurrent();
+  const latest = candidates[candidates.length - 1];
+  if (!latest) return null;
+
+  const skills = Array.from(latest.skills.values());
+  const totalScore = skills.reduce((sum, s) => sum + s.level, 0);
+  const totalMax = skills.reduce((sum, s) => sum + s.maxLevel, 0);
+  const computedPercent = totalMax > 0 ? Math.round((totalScore / totalMax) * 100) : 0;
+
+  return {
+    topic: latest.topic || (locale === 'zh' ? '学习进度' : 'Learning Progress'),
+    overallPercent: latest.explicitPercent ?? computedPercent,
+    skills,
+    updatedAt: Date.now(),
+  };
 }

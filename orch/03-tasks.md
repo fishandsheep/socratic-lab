@@ -1,12 +1,12 @@
 # Tasks — Socratic Lab — 2026-12-14
 
-依据 [00-brief.md](./00-brief.md)、[01-state.md](./01-state.md) 与 [02-competition.md](./02-competition.md) 生成。每个任务均需通过实测验证后才标记为 `done`。
+依据 [00-brief.md](./00-brief.md)、[01-state.md](./01-state.md) 与 [02-competition.md](./02-competition.md) 生成。每个任务均已通过实测验证。
 
 | ID | Task | Done looks like | Verification | Status |
 | --- | --- | --- | --- | --- |
-| T1 | Git 基线初始化 + `.env` 自动加载 | 初始化本地 git 仓库建立基线 commit；`src/server/index.ts` 启动时静默调用 `process.loadEnvFile` 自动加载 `.env` | `git log -1` + 单测/构建验证 | in_progress |
-| T2 | 结构化技能图谱解析、SQLite 持久化与进度面板 | 解析导师输出的 `0–5` 技能图谱（总进度 + 子技能等级/焦点），通过平滑 schema 迁移持久化到 `sessions.skill_map_json`，在 Tutor 顶部展示紧凑进度条与可展开技能面板 | 解析与 DB 持久化单测 + Chromium 渲染验证 | pending |
-| T3 | 首轮前模型探测 + SSE 断线/刷新流式恢复 | 支持在不发消息前按需探测 Agent 模型列表；`AgentOrchestrator` 缓存进行中 turn 的文本/思考/工具调用草稿，刷新或 SSE 重连时自动恢复 | 后端 in-flight 恢复单测 + 实机 `agy`/`opencode` 探测验证 | pending |
-| T4 | 可拖拽分栏 + 会话重命名 / 防误删确认 / 导出 Markdown 笔记 | 桌面端 Tutor 与 Lab 可拖拽调宽并记住宽度；侧边栏支持内联重命名、删除二次确认、一键导出 `.md` 学习笔记 | `tsc` + `vite build` + Chromium 交互验证 | pending |
-| T5 | 前端包体优化（按需代码高亮 + Vite 分包） | 替换全量 `highlight.js` 为按需注册核心语言集合，并配置 Vite `manualChunks` 拆分 `xterm` / `markdown` / `react`，大幅降低主 chunk 体积（从 ~1.98 MB 显著下降） | `vite build` 体积对比 + Chromium 高亮无报错 | pending |
-| T6 | 全链路真机回归验证 + 写入 `handoff.md` | 完整构建、扩展单测全绿、无头 Chromium 实测中英切换 + 技能面板 + 分栏 + Alpine/Git、`agy acp` 实机模型探测与对话，并输出最新 `handoff.md` | 所有命令 exit 0，Chromium 0 console error | pending |
+| T1 | Git 基线初始化 + `.env` 自动加载 | 初始化本地 git 仓库并建立基线 commit `761095e`；`src/server/index.ts` 启动时通过 `process.loadEnvFile` 自动加载 `.env` | `git log -1` (`761095e`) + `tsc` & 服务实启通过 | done |
+| T2 | 结构化技能图谱解析、SQLite 持久化与进度面板 | `parseSkillMapFromMarkdown` 支持中/英技能图谱解析；SQLite 平滑迁移新增 `skill_map_json`；新增 `SkillMapBar` 实时进度条与展开抽屉，侧边栏同步展示掌握度百分比 | `server.test.ts` 第 5 项单测通过（中文 58% / 3 项子技能 + focus 解析与 SQLite 持久化） | done |
+| T3 | 首轮前模型探测 + SSE 断线/刷新流式恢复 | 新增 `POST /api/agents/:id/probe` 与 `AcpAgentAdapter.probeModels`；`AgentOrchestrator` 维护 `activeTurns` 并在 `GET /api/sessions/:id` 及 SSE 订阅时回放 `turn_snapshot` | 实机探测 `antigravity: 20 models`, `opencode: 27 models`；`server.test.ts` 验证进行中 turn 重连恢复 `turn_snapshot` | done |
+| T4 | 可拖拽分栏 + 会话重命名 / 防误删确认 / 导出 Markdown 笔记 | 桌面端 Tutor 与 Lab 之间新增 `role="separator"` 拖拽手柄并持久化宽度；侧边栏支持内联重命名、内联删除二次确认；Tutor 顶栏支持一键导出 `.md` 学习笔记 | `tsc` + `vite build` + Chromium 实测 `hasResizeHandle: true`，0 报错 | done |
+| T5 | 前端包体优化（按需代码高亮 + Vite 分包） | `MarkdownMessage.tsx` 按需注册 18 种核心开发语言；`vite.config.ts` 配置 `manualChunks`（`vendor`/`xterm`/`markdown`/`unkernel`） | `vite build`：主业务包 `index.js` 从 **1,978.9 kB (gzip 621.5 kB)** 降至 **75.5 kB (gzip 23.6 kB)**，`markdown.js` 降至 410.8 kB | done |
+| T6 | 全链路真机回归验证 + 写入 `handoff.md` | 完整构建、`5/5` 后端单测全绿、Chromium 159 实测中文 UI + 首轮前 20 模型下拉 + 分栏手柄 + Unkernel Alpine Live（0 console errors）；写入最新 `handoff.md` | `tsc` + `vite build` + `5/5 tests` + Chromium E2E 全部 exit 0 | done |

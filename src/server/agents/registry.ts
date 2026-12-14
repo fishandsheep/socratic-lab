@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type {
+  ActiveTurnSnapshot,
   AgentDescriptor,
   AgentId,
   ApprovalRequest,
@@ -10,7 +11,7 @@ import type {
   ToolCallRecord,
   UsageInfo,
 } from '../../shared/types.js';
-import { formatTurnPrompt } from '../../shared/socratic.js';
+import { formatTurnPrompt, parseSkillMapFromMarkdown } from '../../shared/socratic.js';
 import type { LearningStore } from '../db.js';
 import { createAntigravityAdapter } from './antigravity.js';
 import { createOpenCodeAdapter } from './opencode.js';
@@ -24,11 +25,20 @@ interface PendingApprovalEntry {
   resolve: (optionId: string) => void;
 }
 
+interface LiveTurnState {
+  messageId: string;
+  content: string;
+  thinking: string;
+  toolCalls: Map<string, ToolCallRecord>;
+  usage: UsageInfo | null;
+  statusDetail: string | null;
+}
+
 export class AgentOrchestrator {
   private readonly adapters = new Map<AgentId, AgentAdapter>();
   private readonly subscribers = new Map<string, Set<StreamSubscriber>>();
   private readonly pendingApprovals = new Map<string, PendingApprovalEntry>();
-  private readonly runningSessions = new Set<string>();
+  private readonly activeTurns = new Map<string, LiveTurnState>();
   private readonly primedRemoteSessions = new Set<string>();
   private readonly store: LearningStore;
   private readonly workspaceCwd: string;
@@ -60,6 +70,27 @@ export class AgentOrchestrator {
     );
   }
 
+  async probeAgent(id: AgentId): Promise<AgentDescriptor> {
+    const adapter = this.getAdapter(id);
+    if (adapter.probeModels) {
+      await adapter.probeModels(this.workspaceCwd);
+    }
+    return adapter.describe();
+  }
+
+  getActiveTurn(sessionId: string): ActiveTurnSnapshot | null {
+    const state = this.activeTurns.get(sessionId);
+    if (!state) return null;
+    return {
+      messageId: state.messageId,
+      content: state.content,
+      thinking: state.thinking,
+      toolCalls: Array.from(state.toolCalls.values()),
+      usage: state.usage,
+      statusDetail: state.statusDetail,
+    };
+  }
+
   subscribe(sessionId: string, listener: StreamSubscriber): () => void {
     let set = this.subscribers.get(sessionId);
     if (!set) {
@@ -67,6 +98,12 @@ export class AgentOrchestrator {
       this.subscribers.set(sessionId, set);
     }
     set.add(listener);
+
+    // Replay in-flight streaming state on reconnect / refresh
+    const snapshot = this.getActiveTurn(sessionId);
+    if (snapshot) {
+      listener({ type: 'turn_snapshot', snapshot });
+    }
 
     // Replay any pending approval requests for this session
     for (const entry of this.pendingApprovals.values()) {
@@ -96,7 +133,7 @@ export class AgentOrchestrator {
   }
 
   isRunning(sessionId: string): boolean {
-    return this.runningSessions.has(sessionId);
+    return this.activeTurns.has(sessionId);
   }
 
   getPendingApprovals(sessionId: string): ApprovalRequest[] {
@@ -154,7 +191,7 @@ export class AgentOrchestrator {
     if (!session) {
       throw new Error('Session not found');
     }
-    if (this.runningSessions.has(session.id)) {
+    if (this.activeTurns.has(session.id)) {
       throw new Error('An agent turn is already running for this session.');
     }
 
@@ -180,7 +217,14 @@ export class AgentOrchestrator {
     });
 
     const assistantMessageId = randomUUID();
-    this.runningSessions.add(session.id);
+    this.activeTurns.set(session.id, {
+      messageId: assistantMessageId,
+      content: '',
+      thinking: '',
+      toolCalls: new Map(),
+      usage: null,
+      statusDetail: `Connecting to ${session.agentId}...`,
+    });
 
     // Run turn asynchronously so POST returns quickly while SSE streams live events
     void this.runTurnAsync({
@@ -207,18 +251,15 @@ export class AgentOrchestrator {
   }): Promise<void> {
     const { sessionId, assistantMessageId } = params;
     const session = this.store.getSession(sessionId);
-    if (!session) {
-      this.runningSessions.delete(sessionId);
+    const liveState = this.activeTurns.get(sessionId);
+    if (!session || !liveState) {
+      this.activeTurns.delete(sessionId);
       return;
     }
 
     const adapter = this.getAdapter(session.agentId);
-    let textContent = '';
-    let thinkingContent = '';
-    const toolCallsMap = new Map<string, ToolCallRecord>();
-    let latestUsage: UsageInfo | null = null;
 
-    this.emit(sessionId, { type: 'status', status: 'busy', detail: `Connecting to ${session.agentId}...` });
+    this.emit(sessionId, { type: 'status', status: 'busy', detail: liveState.statusDetail ?? undefined });
     this.emit(sessionId, { type: 'turn_start', messageId: assistantMessageId });
 
     try {
@@ -242,6 +283,8 @@ export class AgentOrchestrator {
         models: started.models,
         currentModelId: session.modelId ?? started.currentModelId,
       });
+
+      liveState.statusDetail = null;
 
       const remoteKey = `${session.agentId}:${started.remoteSessionId}`;
       const isFreshRemoteSession = !started.resumed || !this.primedRemoteSessions.has(remoteKey);
@@ -271,21 +314,21 @@ export class AgentOrchestrator {
         modelId: session.modelId,
         emit: (ev) => {
           if (ev.type === 'text_delta') {
-            textContent += ev.delta;
+            liveState.content += ev.delta;
             this.emit(sessionId, {
               type: 'text_delta',
               messageId: assistantMessageId,
               delta: ev.delta,
             });
           } else if (ev.type === 'thinking_delta') {
-            thinkingContent += ev.delta;
+            liveState.thinking += ev.delta;
             this.emit(sessionId, {
               type: 'thinking_delta',
               messageId: assistantMessageId,
               delta: ev.delta,
             });
           } else if (ev.type === 'tool_call') {
-            const prev = toolCallsMap.get(ev.toolCall.id);
+            const prev = liveState.toolCalls.get(ev.toolCall.id);
             const merged: ToolCallRecord = {
               id: ev.toolCall.id,
               title: ev.toolCall.title || prev?.title || 'Tool',
@@ -294,15 +337,15 @@ export class AgentOrchestrator {
               input: ev.toolCall.input ?? prev?.input,
               output: ev.toolCall.output ?? prev?.output,
             };
-            toolCallsMap.set(merged.id, merged);
+            liveState.toolCalls.set(merged.id, merged);
             this.emit(sessionId, {
               type: 'tool_call',
               messageId: assistantMessageId,
               toolCall: merged,
             });
           } else if (ev.type === 'usage') {
-            latestUsage = { ...(latestUsage ?? {}), ...ev.usage };
-            this.emit(sessionId, { type: 'usage', usage: latestUsage });
+            liveState.usage = { ...(liveState.usage ?? {}), ...ev.usage };
+            this.emit(sessionId, { type: 'usage', usage: liveState.usage });
           } else if (ev.type === 'session_info' && ev.title) {
             this.emit(sessionId, { type: 'session_info', title: ev.title });
           }
@@ -330,14 +373,20 @@ export class AgentOrchestrator {
         },
       });
 
+      const parsedSkillMap = parseSkillMapFromMarkdown(liveState.content, params.locale);
+      if (parsedSkillMap) {
+        this.store.updateSession(sessionId, { skillMap: parsedSkillMap });
+        this.emit(sessionId, { type: 'skill_map', skillMap: parsedSkillMap });
+      }
+
       const savedMessage = this.store.addMessage({
         id: assistantMessageId,
         sessionId,
         role: 'assistant',
-        content: textContent || '(Agent returned no text output.)',
-        thinking: thinkingContent || null,
-        toolCalls: Array.from(toolCallsMap.values()),
-        usage: latestUsage,
+        content: liveState.content || '(Agent returned no text output.)',
+        thinking: liveState.thinking || null,
+        toolCalls: Array.from(liveState.toolCalls.values()),
+        usage: liveState.usage,
       });
 
       this.emit(sessionId, {
@@ -349,21 +398,21 @@ export class AgentOrchestrator {
       this.emit(sessionId, { type: 'status', status: 'connected' });
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
-      if (textContent.trim()) {
+      if (liveState.content.trim()) {
         this.store.addMessage({
           id: assistantMessageId,
           sessionId,
           role: 'assistant',
-          content: `${textContent}\n\n> [Stream interrupted: ${errMsg}]`,
-          thinking: thinkingContent || null,
-          toolCalls: Array.from(toolCallsMap.values()),
-          usage: latestUsage,
+          content: `${liveState.content}\n\n> [Stream interrupted: ${errMsg}]`,
+          thinking: liveState.thinking || null,
+          toolCalls: Array.from(liveState.toolCalls.values()),
+          usage: liveState.usage,
         });
       }
       this.emit(sessionId, { type: 'error', message: errMsg, recoverable: true });
       this.emit(sessionId, { type: 'status', status: 'error', detail: errMsg });
     } finally {
-      this.runningSessions.delete(sessionId);
+      this.activeTurns.delete(sessionId);
     }
   }
 

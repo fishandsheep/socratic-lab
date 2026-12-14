@@ -6,6 +6,7 @@ import type {
   AgentId,
   MessageRecord,
   SessionRecord,
+  SkillMapSnapshot,
   ToolCallRecord,
   TutorMode,
   UsageInfo,
@@ -19,6 +20,7 @@ interface SessionRow {
   model_id: string | null;
   remote_session_id: string | null;
   tutor_mode: string;
+  skill_map_json: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -67,6 +69,7 @@ export class LearningStore {
         model_id TEXT,
         remote_session_id TEXT,
         tutor_mode TEXT NOT NULL DEFAULT 'socratic',
+        skill_map_json TEXT,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       );
@@ -87,6 +90,12 @@ export class LearningStore {
       CREATE INDEX IF NOT EXISTS idx_sessions_updated ON sessions(updated_at DESC);
       CREATE INDEX IF NOT EXISTS idx_messages_session_created ON messages(session_id, created_at ASC);
     `);
+
+    // Smooth migration for existing databases created before skill_map_json existed
+    const cols = this.db.prepare('PRAGMA table_info(sessions)').all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === 'skill_map_json')) {
+      this.db.exec('ALTER TABLE sessions ADD COLUMN skill_map_json TEXT;');
+    }
   }
 
   private mapSession(row: SessionRow): SessionRecord {
@@ -98,6 +107,7 @@ export class LearningStore {
       modelId: row.model_id,
       remoteSessionId: row.remote_session_id,
       tutorMode: (row.tutor_mode === 'direct' ? 'direct' : 'socratic') as TutorMode,
+      skillMap: safeJsonParse<SkillMapSnapshot>(row.skill_map_json) ?? null,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
@@ -159,6 +169,7 @@ export class LearningStore {
       modelId: input.modelId ?? null,
       remoteSessionId: null,
       tutorMode,
+      skillMap: null,
       createdAt: now,
       updatedAt: now,
     };
@@ -173,6 +184,7 @@ export class LearningStore {
       modelId: string | null;
       remoteSessionId: string | null;
       tutorMode: TutorMode;
+      skillMap: SkillMapSnapshot | null;
     }>,
   ): SessionRecord | null {
     const existing = this.getSession(id);
@@ -190,14 +202,25 @@ export class LearningStore {
           ? null
           : existing.remoteSessionId;
     const nextMode = patch.tutorMode ?? existing.tutorMode;
+    const nextSkillMap = patch.skillMap !== undefined ? patch.skillMap : existing.skillMap ?? null;
 
     this.db
       .prepare(
         `UPDATE sessions
-         SET title = ?, topic = ?, agent_id = ?, model_id = ?, remote_session_id = ?, tutor_mode = ?, updated_at = ?
+         SET title = ?, topic = ?, agent_id = ?, model_id = ?, remote_session_id = ?, tutor_mode = ?, skill_map_json = ?, updated_at = ?
          WHERE id = ?`,
       )
-      .run(nextTitle, nextTopic, nextAgentId, nextModelId, nextRemote, nextMode, now, id);
+      .run(
+        nextTitle,
+        nextTopic,
+        nextAgentId,
+        nextModelId,
+        nextRemote,
+        nextMode,
+        nextSkillMap ? JSON.stringify(nextSkillMap) : null,
+        now,
+        id,
+      );
 
     return {
       ...existing,
@@ -207,6 +230,7 @@ export class LearningStore {
       modelId: nextModelId,
       remoteSessionId: nextRemote,
       tutorMode: nextMode,
+      skillMap: nextSkillMap,
       updatedAt: now,
     };
   }

@@ -130,6 +130,7 @@ export class AcpAgentAdapter implements AgentAdapter {
   private readonly cfg: AcpAdapterConfig;
   private client: StdioJsonRpcClient | null = null;
   private initPromise: Promise<void> | null = null;
+  private probePromise: Promise<{ models: AgentModelOption[]; defaultModelId?: string }> | null = null;
   private initResult: AcpInitializeResult | null = null;
   private cachedModels: AgentModelOption[] = [];
   private defaultModelId: string | undefined;
@@ -389,6 +390,49 @@ export class AcpAgentAdapter implements AgentAdapter {
         optionId: chosenId,
       },
     };
+  }
+
+  async probeModels(
+    cwd: string,
+  ): Promise<{ models: AgentModelOption[]; defaultModelId?: string }> {
+    if (this.cachedModels.length > 0) {
+      return { models: this.cachedModels, defaultModelId: this.defaultModelId };
+    }
+    if (this.probePromise) {
+      return this.probePromise;
+    }
+
+    this.probePromise = (async () => {
+      const client = await this.ensureConnected(cwd);
+      let probeSessionId: string | undefined;
+      try {
+        const res = await client.request<AcpSessionResult>(
+          'session/new',
+          { cwd, mcpServers: [] },
+          20000,
+        );
+        probeSessionId = res?.sessionId;
+        const extracted = extractModelsFromSession(res);
+        if (extracted.models.length > 0) {
+          this.cachedModels = extracted.models;
+          this.defaultModelId = extracted.currentModelId;
+          this.usesConfigOptionForModel = extracted.usesConfigOption;
+        }
+        return {
+          models: this.cachedModels,
+          defaultModelId: this.defaultModelId,
+        };
+      } finally {
+        if (probeSessionId && client.isAlive) {
+          client
+            .request('session/close', { sessionId: probeSessionId }, 3000)
+            .catch(() => {});
+        }
+        this.probePromise = null;
+      }
+    })();
+
+    return this.probePromise;
   }
 
   async startSession(opts: {

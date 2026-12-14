@@ -14,6 +14,7 @@ import {
   Cpu,
   DatabaseBackup,
   Eraser,
+  FolderSync,
   Loader2,
   PackagePlus,
   Play,
@@ -738,6 +739,13 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
       void bootKernel(distro);
     }
 
+    function handleFreshSandbox() {
+      const vm = kernelRef.current;
+      if (!vm) return;
+      vm.write('rm -rf ~/sandbox && mkdir -p ~/sandbox && cd ~/sandbox && pwd\n');
+      termRef.current?.focus();
+    }
+
     function handleDistroChange(next: LabDistroChoice) {
       setDistro(next);
       void bootKernel(next);
@@ -869,6 +877,16 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
                 </button>
               );
             })}
+            <button
+              type="button"
+              disabled={bootState !== 'ready'}
+              onClick={handleFreshSandbox}
+              title={t.freshSandboxTitle}
+              className="ml-auto inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[10px] font-medium text-zinc-300 transition hover:border-sky-500/40 hover:text-sky-300 disabled:opacity-50"
+            >
+              <FolderSync className="h-2.5 w-2.5 text-sky-400" />
+              <span>{t.freshSandbox}</span>
+            </button>
           </div>
         )}
 

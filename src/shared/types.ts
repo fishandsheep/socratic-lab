@@ -77,6 +77,30 @@ export interface UsageInfo {
   contextSize?: number;
 }
 
+export interface SkillItem {
+  name: string;
+  level: number;
+  maxLevel: number;
+  note?: string;
+  isFocus?: boolean;
+}
+
+export interface SkillMapSnapshot {
+  topic: string;
+  overallPercent: number;
+  skills: SkillItem[];
+  updatedAt: number;
+}
+
+export interface ActiveTurnSnapshot {
+  messageId: string;
+  content: string;
+  thinking: string;
+  toolCalls: ToolCallRecord[];
+  usage: UsageInfo | null;
+  statusDetail: string | null;
+}
+
 export interface SessionRecord {
   id: string;
   title: string;
@@ -85,6 +109,7 @@ export interface SessionRecord {
   modelId: string | null;
   remoteSessionId: string | null;
   tutorMode: TutorMode;
+  skillMap?: SkillMapSnapshot | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -106,12 +131,14 @@ export type StreamEvent =
   | { type: 'status'; status: AgentStatusState; detail?: string }
   | { type: 'session_info'; title?: string; remoteSessionId?: string; models?: AgentModelOption[]; currentModelId?: string }
   | { type: 'turn_start'; messageId: string }
+  | { type: 'turn_snapshot'; snapshot: ActiveTurnSnapshot }
   | { type: 'thinking_delta'; messageId: string; delta: string }
   | { type: 'text_delta'; messageId: string; delta: string }
   | { type: 'tool_call'; messageId: string; toolCall: ToolCallRecord }
   | { type: 'approval_required'; approval: ApprovalRequest }
   | { type: 'approval_resolved'; approvalId: string; decision: string }
   | { type: 'usage'; usage: UsageInfo }
+  | { type: 'skill_map'; skillMap: SkillMapSnapshot }
   | { type: 'turn_done'; messageId: string; stopReason?: string; message: MessageRecord }
   | { type: 'error'; message: string; recoverable?: boolean };
 

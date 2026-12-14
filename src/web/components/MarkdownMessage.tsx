@@ -2,9 +2,67 @@ import { useState, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
+import bash from 'highlight.js/lib/languages/bash';
+import c from 'highlight.js/lib/languages/c';
+import cpp from 'highlight.js/lib/languages/cpp';
+import css from 'highlight.js/lib/languages/css';
+import diff from 'highlight.js/lib/languages/diff';
+import dockerfile from 'highlight.js/lib/languages/dockerfile';
+import go from 'highlight.js/lib/languages/go';
+import ini from 'highlight.js/lib/languages/ini';
+import javascript from 'highlight.js/lib/languages/javascript';
+import json from 'highlight.js/lib/languages/json';
+import markdown from 'highlight.js/lib/languages/markdown';
+import python from 'highlight.js/lib/languages/python';
+import rust from 'highlight.js/lib/languages/rust';
+import shell from 'highlight.js/lib/languages/shell';
+import sql from 'highlight.js/lib/languages/sql';
+import typescript from 'highlight.js/lib/languages/typescript';
+import xml from 'highlight.js/lib/languages/xml';
+import yaml from 'highlight.js/lib/languages/yaml';
 import { Check, Copy, Play } from 'lucide-react';
 import type { Locale } from '../../shared/types.js';
 import { MESSAGES } from '../i18n.js';
+
+// Selective language subset keeps bundle light while covering technical learning domains
+const HIGHLIGHT_LANGUAGES = {
+  bash,
+  sh: bash,
+  zsh: bash,
+  shell,
+  c,
+  cpp,
+  css,
+  diff,
+  dockerfile,
+  go,
+  ini,
+  toml: ini,
+  javascript,
+  js: javascript,
+  json,
+  markdown,
+  md: markdown,
+  python,
+  py: python,
+  rust,
+  rs: rust,
+  sql,
+  typescript,
+  ts: typescript,
+  xml,
+  html: xml,
+  yaml,
+  yml: yaml,
+};
+
+const REMARK_PLUGINS = [remarkGfm];
+const REHYPE_PLUGINS = [
+  [rehypeHighlight, { languages: HIGHLIGHT_LANGUAGES, ignoreMissing: true }] as [
+    typeof rehypeHighlight,
+    { languages: typeof HIGHLIGHT_LANGUAGES; ignoreMissing: boolean },
+  ],
+];
 
 interface MarkdownMessageProps {
   locale: Locale;
@@ -102,8 +160,8 @@ export function MarkdownMessage({ locale, content, onRunInTerminal }: MarkdownMe
   return (
     <div className="socratic-md break-words">
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        rehypePlugins={[rehypeHighlight]}
+        remarkPlugins={REMARK_PLUGINS}
+        rehypePlugins={REHYPE_PLUGINS}
         components={{
           pre({ children }) {
             return <>{children}</>;

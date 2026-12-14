@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronRight,
   Compass,
+  Download,
   Languages,
   Loader2,
   PackagePlus,
@@ -39,6 +40,7 @@ import { SOCRATIC_QUICK_ACTIONS, STARTER_TOPICS } from '../../shared/socratic.js
 import { LAB_PRESETS, MESSAGES } from '../i18n.js';
 import { MarkdownMessage } from './MarkdownMessage.js';
 import { ApprovalCard } from './ApprovalCard.js';
+import { SkillMapBar } from './SkillMapBar.js';
 
 export interface StreamingDraft {
   messageId: string;
@@ -57,6 +59,7 @@ interface TutorPaneProps {
   pendingApprovals: ApprovalRequest[];
   agents: AgentDescriptor[];
   availableModels: AgentModelOption[];
+  probingModels: boolean;
   agentLiveStatus: AgentStatusState;
   agentStatusDetail: string | null;
   errorBanner: string | null;
@@ -81,6 +84,7 @@ interface TutorPaneProps {
   onCancelTurn: () => void;
   onResolveApproval: (approvalId: string, optionId: string) => Promise<void>;
   onRunInTerminal: (command: string) => void;
+  onExportNotes: () => void;
   onDismissError: () => void;
   desktopLabOpen: boolean;
   onToggleDesktopLab: () => void;
@@ -187,6 +191,7 @@ export function TutorPane(props: TutorPaneProps) {
     pendingApprovals,
     agents,
     availableModels,
+    probingModels,
     agentLiveStatus,
     agentStatusDetail,
     errorBanner,
@@ -211,6 +216,7 @@ export function TutorPane(props: TutorPaneProps) {
     onCancelTurn,
     onResolveApproval,
     onRunInTerminal,
+    onExportNotes,
     onDismissError,
     desktopLabOpen,
     onToggleDesktopLab,
@@ -278,9 +284,14 @@ export function TutorPane(props: TutorPaneProps) {
           </div>
 
           {/* Model Selector */}
-          {availableModels.length > 0 && (
+          {availableModels.length > 0 ? (
             <select
-              value={session?.modelId ?? availableModels[0]?.id ?? ''}
+              value={
+                session?.modelId ??
+                currentAgent?.defaultModelId ??
+                availableModels[0]?.id ??
+                ''
+              }
               disabled={isBusy}
               onChange={(e) => onChangeModel(e.target.value)}
               className="max-w-[190px] truncate rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-300 outline-none focus:border-zinc-600 disabled:opacity-60"
@@ -292,11 +303,29 @@ export function TutorPane(props: TutorPaneProps) {
                 </option>
               ))}
             </select>
+          ) : (
+            probingModels && (
+              <span className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900/70 px-2 py-1 text-[11px] text-zinc-400">
+                <Loader2 className="h-3 w-3 animate-spin" />
+                {t.probingModels}
+              </span>
+            )
           )}
         </div>
 
-        {/* Mode Toggle + Language Toggle + Desktop Lab Toggle */}
-        <div className="flex items-center gap-2">
+        {/* Mode Toggle + Export + Language Toggle + Desktop Lab Toggle */}
+        <div className="flex items-center gap-1.5">
+          {messages.length > 0 && (
+            <button
+              type="button"
+              onClick={onExportNotes}
+              title={t.exportNotes}
+              className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-[11px] text-zinc-300 transition hover:bg-zinc-800 hover:text-zinc-100"
+            >
+              <Download className="h-3.5 w-3.5 text-zinc-400" />
+              <span className="hidden xl:inline">{t.exportNotes}</span>
+            </button>
+          )}
           <div className="flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 p-0.5 text-[11px]">
             <button
               type="button"
@@ -353,6 +382,19 @@ export function TutorPane(props: TutorPaneProps) {
           </button>
         </div>
       </header>
+
+      {/* Structured Skill Mastery Progress Bar */}
+      {session?.skillMap && (
+        <SkillMapBar
+          locale={locale}
+          skillMap={session.skillMap}
+          disabled={isBusy}
+          onRefresh={() => {
+            const progressAction = SOCRATIC_QUICK_ACTIONS.find((a) => a.id === 'progress');
+            if (progressAction) onSendMessage(progressAction.prompt[locale]);
+          }}
+        />
+      )}
 
       {/* Agent Notice / Suggested Lab Toolkit / Error Banner */}
       {currentAgent && !currentAgent.installed && (

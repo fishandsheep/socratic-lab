@@ -42,6 +42,7 @@ export interface SendTurnOptions {
 export interface AgentAdapter {
   readonly id: AgentId;
   describe(): Promise<AgentDescriptor>;
+  probeModels?(cwd: string): Promise<{ models: AgentModelOption[]; defaultModelId?: string }>;
   startSession(opts: {
     cwd: string;
     modelId?: string | null;

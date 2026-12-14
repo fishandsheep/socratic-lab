@@ -5,10 +5,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LearningStore } from '../db.js';
 import { AuthManager } from '../auth.js';
+import { AcpAgentAdapter } from '../agents/acp-adapter.js';
 import { AgentOrchestrator } from '../agents/registry.js';
 import { CodexAppServerAdapter } from '../agents/codex.js';
 import { LabDistroManager } from '../lab.js';
 import { createApp } from '../app.js';
+import { parseSkillMapFromMarkdown } from '../../shared/socratic.js';
+import { buildMarkdownExport } from '../../web/utils/exportNotes.js';
 import type { AgentAdapter } from '../agents/types.js';
 import type { AgentDescriptor, StreamEvent } from '../../shared/types.js';
 
@@ -277,6 +280,218 @@ rl.on('line', (line) => {
     assert.equal(approvalCommand, 'ls -la');
     assert.equal(thoughts.join(''), 'Checking student...');
     assert.equal(deltas.join(''), 'Codex saw: accept');
+
+    await adapter.dispose();
+  });
+
+  it('parses bilingual Skill Maps, persists them to SQLite, and recovers in-flight SSE state', async () => {
+    const sample = [
+      '主题：Git 内部原理                          总进度: ██████░░░░ 58%',
+      '-----------------------------------------------------------------',
+      '工作区与暂存区        [████████░░]  4/5  * 独立掌握',
+      '对象模型 (blob/tree)  [██████░░░░]  3/5  <- 当前重点',
+      '分支与 rebase         [██░░░░░░░░]  1/5',
+      '-----------------------------------------------------------------',
+    ].join('\n');
+
+    const parsed = parseSkillMapFromMarkdown(sample);
+    assert.ok(parsed);
+    assert.equal(parsed.topic, 'Git 内部原理');
+    assert.equal(parsed.overallPercent, 58);
+    assert.equal(parsed.skills.length, 3);
+    assert.equal(parsed.skills[1].isFocus, true);
+    assert.equal(parsed.skills[1].level, 3);
+
+    const store = new LearningStore(':memory:');
+    let releaseTurn: (() => void) | null = null;
+    const gate = new Promise<void>((r) => {
+      releaseTurn = r;
+    });
+
+    const slowAdapter: AgentAdapter = {
+      id: 'antigravity',
+      async describe() {
+        return {
+          id: 'antigravity',
+          name: 'Slow Stub',
+          protocol: 'acp',
+          command: 'stub',
+          installed: true,
+          verifiedOnHost: true,
+          status: 'connected',
+          models: [{ id: 'm1', name: 'Model One' }],
+        };
+      },
+      async probeModels() {
+        return { models: [{ id: 'm1', name: 'Model One' }], defaultModelId: 'm1' };
+      },
+      async startSession() {
+        return {
+          remoteSessionId: 'r-slow',
+          models: [{ id: 'm1', name: 'Model One' }],
+          currentModelId: 'm1',
+          resumed: false,
+        };
+      },
+      async sendTurn(opts) {
+        opts.emit({ type: 'text_delta', delta: 'Partial stream...\n' });
+        await gate;
+        opts.emit({ type: 'text_delta', delta: sample });
+        return { stopReason: 'end_turn' };
+      },
+      async cancelTurn() {},
+      async dispose() {},
+    };
+
+    const orchestrator = new AgentOrchestrator(store, process.cwd(), [slowAdapter]);
+    const probed = await orchestrator.probeAgent('antigravity');
+    assert.equal(probed.models.length, 1);
+
+    const session = store.createSession({ agentId: 'antigravity', tutorMode: 'socratic' });
+    await orchestrator.sendUserMessage({ sessionId: session.id, content: 'show progress' });
+    await new Promise((r) => setTimeout(r, 40));
+
+    // Mid-turn reconnect MUST receive a turn_snapshot with the partial content!
+    const active = orchestrator.getActiveTurn(session.id);
+    assert.ok(active);
+    assert.ok(active.content.includes('Partial stream...'));
+
+    const replayed: StreamEvent[] = [];
+    let doneResolve: (() => void) | null = null;
+    const donePromise = new Promise<void>((r) => {
+      doneResolve = r;
+    });
+    const unsub = orchestrator.subscribe(session.id, (ev) => {
+      replayed.push(ev);
+      if (ev.type === 'turn_done') doneResolve?.();
+    });
+
+    assert.ok(replayed.some((e) => e.type === 'turn_snapshot' && e.snapshot.content.includes('Partial stream...')));
+
+    releaseTurn!();
+    await donePromise;
+    unsub();
+
+    assert.ok(replayed.some((e) => e.type === 'skill_map' && e.skillMap.overallPercent === 58));
+    const reloaded = store.getSession(session.id);
+    assert.equal(reloaded?.skillMap?.overallPercent, 58);
+    assert.equal(reloaded?.skillMap?.skills.length, 3);
+
+    await orchestrator.dispose();
+    store.close();
+  });
+
+  it('pinning: parses only the latest skill map without duplicate skills and exports localized safe Markdown', () => {
+    const multiMap = [
+      '主题：Git 基础   总进度: ██░░░░░░░░ 20%',
+      '暂存区 [██░░░░░░░░] 1/5',
+      '对象模型 [██░░░░░░░░] 1/5',
+      '',
+      '主题：Git 进阶 | 分支   总进度: ████████░░ 80%',
+      '暂存区 [████████░░] 4/5 * 独立掌握',
+      '对象模型 [████████░░] 4/5 <- 当前重点：理解 tree 与 blob',
+    ].join('\n');
+
+    const latest = parseSkillMapFromMarkdown(multiMap, 'zh');
+    assert.ok(latest);
+    assert.equal(latest.topic, 'Git 进阶 | 分支');
+    assert.equal(latest.overallPercent, 80);
+    assert.equal(latest.skills.length, 2);
+    assert.equal(latest.skills[1].isFocus, true);
+    assert.equal(latest.skills[1].note, '理解 tree 与 blob');
+
+    const zhMd = buildMarkdownExport(
+      {
+        id: 's1',
+        title: 'Git 笔记',
+        topic: 'Git',
+        agentId: 'antigravity',
+        modelId: 'm1',
+        remoteSessionId: null,
+        tutorMode: 'socratic',
+        skillMap: latest,
+        createdAt: 1,
+        updatedAt: 2,
+      },
+      [
+        {
+          id: 'm1',
+          sessionId: 's1',
+          role: 'user',
+          content: '测试导出',
+          terminalContext: 'echo ```nested```',
+          createdAt: 1,
+        },
+      ],
+      'zh',
+    );
+    assert.ok(zhMd.includes('## 技能掌握图谱'));
+    assert.ok(zhMd.includes('### 学习者'));
+    assert.ok(zhMd.includes('````text'));
+    assert.ok(zhMd.includes('当前重点 · 理解 tree 与 blob'));
+  });
+
+  it('pinning: coalesces concurrent AcpAgentAdapter.probeModels calls into a single session/new', async () => {
+    const fakeAcpPath = join(tempDir, 'fake-acp-probe');
+    const counterPath = join(tempDir, 'probe-count.txt');
+    writeFileSync(
+      fakeAcpPath,
+      `#!/usr/bin/env node
+const fs = require('node:fs');
+const readline = require('node:readline');
+const rl = readline.createInterface({ input: process.stdin });
+function send(obj) { process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...obj }) + '\\n'); }
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') {
+    send({ id: msg.id, result: { protocolVersion: 1, agentInfo: { name: 'FakeACP', version: '1.0' } } });
+  } else if (msg.method === 'session/new') {
+    fs.appendFileSync(${JSON.stringify(counterPath)}, '1');
+    setTimeout(() => {
+      send({
+        id: msg.id,
+        result: {
+          sessionId: 'probe-ses-1',
+          models: {
+            currentModelId: 'fast-model',
+            availableModels: [
+              { modelId: 'other-model', name: 'Other' },
+              { modelId: 'fast-model', name: 'Fast' },
+            ],
+          },
+        },
+      });
+    }, 40);
+  } else if (msg.method === 'session/close') {
+    send({ id: msg.id, result: {} });
+  }
+});
+`,
+      { mode: 0o755 },
+    );
+    chmodSync(fakeAcpPath, 0o755);
+
+    const adapter = new AcpAgentAdapter({
+      id: 'antigravity',
+      name: 'FakeACP',
+      command: fakeAcpPath,
+      args: [],
+      verifiedOnHost: false,
+    });
+
+    const [r1, r2, r3] = await Promise.all([
+      adapter.probeModels(tempDir),
+      adapter.probeModels(tempDir),
+      adapter.probeModels(tempDir),
+    ]);
+
+    assert.equal(r1.defaultModelId, 'fast-model');
+    assert.equal(r2.models.length, 2);
+    assert.equal(r3.models.length, 2);
+
+    const { readFileSync } = await import('node:fs');
+    assert.equal(readFileSync(counterPath, 'utf8'), '1');
 
     await adapter.dispose();
   });
