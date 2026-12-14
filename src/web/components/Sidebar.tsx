@@ -1,0 +1,198 @@
+import { useState } from 'react';
+import {
+  BookOpen,
+  Plus,
+  Search,
+  Trash2,
+  X,
+  Shield,
+  LogOut,
+} from 'lucide-react';
+import type { AgentId, Locale, SessionRecord } from '../../shared/types.js';
+import { MESSAGES } from '../i18n.js';
+
+interface SidebarProps {
+  locale: Locale;
+  sessions: SessionRecord[];
+  activeSessionId: string | null;
+  authRequired: boolean;
+  onSelect: (id: string) => void;
+  onCreate: () => void;
+  onDelete: (id: string) => void;
+  onLogout: () => void;
+  onCloseMobile?: () => void;
+}
+
+const AGENT_BADGE: Record<AgentId, { label: string; cls: string }> = {
+  antigravity: {
+    label: 'agy',
+    cls: 'border-sky-500/30 bg-sky-500/10 text-sky-300',
+  },
+  opencode: {
+    label: 'opencode',
+    cls: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300',
+  },
+  codex: {
+    label: 'codex',
+    cls: 'border-violet-500/30 bg-violet-500/10 text-violet-300',
+  },
+};
+
+export function Sidebar({
+  locale,
+  sessions,
+  activeSessionId,
+  authRequired,
+  onSelect,
+  onCreate,
+  onDelete,
+  onLogout,
+  onCloseMobile,
+}: SidebarProps) {
+  const t = MESSAGES[locale];
+  const [query, setQuery] = useState('');
+
+  function formatRelativeTime(ts: number): string {
+    const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+    if (diffSec < 60) return t.justNow;
+    if (diffSec < 3600) return t.minsAgo(Math.floor(diffSec / 60));
+    if (diffSec < 86400) return t.hoursAgo(Math.floor(diffSec / 3600));
+    return new Date(ts).toLocaleDateString(locale === 'zh' ? 'zh-CN' : 'en-US');
+  }
+
+  const filtered = sessions.filter((s) => {
+    if (!query.trim()) return true;
+    const q = query.toLowerCase();
+    return (
+      s.title.toLowerCase().includes(q) ||
+      s.topic.toLowerCase().includes(q) ||
+      s.agentId.toLowerCase().includes(q)
+    );
+  });
+
+  return (
+    <aside className="flex h-full w-full flex-col border-r border-zinc-800/90 bg-zinc-950">
+      <div className="flex items-center justify-between border-b border-zinc-800/80 px-4 py-3">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-amber-500/30 bg-amber-500/10 text-amber-400">
+            <BookOpen className="h-4 w-4" />
+          </div>
+          <div>
+            <div className="text-sm font-semibold tracking-tight text-zinc-100">
+              {t.appName}
+            </div>
+            <div className="text-[11px] text-zinc-500">{t.appSubtitle}</div>
+          </div>
+        </div>
+        {onCloseMobile && (
+          <button
+            type="button"
+            onClick={onCloseMobile}
+            className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200 lg:hidden"
+            aria-label="Close sidebar"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        )}
+      </div>
+
+      <div className="space-y-2.5 p-3">
+        <button
+          type="button"
+          onClick={onCreate}
+          className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-500 px-3 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-amber-400"
+        >
+          <Plus className="h-4 w-4" />
+          {t.newSession}
+        </button>
+
+        <div className="relative">
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t.searchHistory}
+            className="w-full rounded-lg border border-zinc-800 bg-zinc-900/70 py-1.5 pr-2.5 pl-8 text-xs text-zinc-200 placeholder-zinc-500 outline-none focus:border-zinc-600"
+          />
+        </div>
+      </div>
+
+      <div className="flex-1 overflow-y-auto px-2 pb-3">
+        {filtered.length === 0 ? (
+          <div className="px-3 py-8 text-center text-xs text-zinc-500">
+            {sessions.length === 0 ? t.noSessionsYet : t.noMatchingSessions}
+          </div>
+        ) : (
+          <ul className="space-y-1">
+            {filtered.map((session) => {
+              const active = session.id === activeSessionId;
+              const badge = AGENT_BADGE[session.agentId];
+              return (
+                <li key={session.id} className="group relative">
+                  <button
+                    type="button"
+                    onClick={() => onSelect(session.id)}
+                    className={`w-full rounded-xl px-3 py-2.5 pr-8 text-left transition ${
+                      active
+                        ? 'border border-zinc-700/80 bg-zinc-900 text-zinc-100 shadow-sm'
+                        : 'border border-transparent text-zinc-400 hover:bg-zinc-900/50 hover:text-zinc-200'
+                    }`}
+                  >
+                    <div className="truncate text-xs font-medium text-zinc-100">
+                      {session.title}
+                    </div>
+                    <div className="mt-1.5 flex items-center gap-1.5 text-[10px]">
+                      <span
+                        className={`rounded border px-1.5 py-0.5 font-mono leading-none ${badge.cls}`}
+                      >
+                        {badge.label}
+                      </span>
+                      <span className="rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 leading-none text-zinc-400">
+                        {session.tutorMode === 'socratic' ? t.socraticMode : t.directMode}
+                      </span>
+                      <span className="ml-auto text-zinc-500">
+                        {formatRelativeTime(session.updatedAt)}
+                      </span>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDelete(session.id);
+                    }}
+                    title={t.deleteSession}
+                    className="absolute top-2.5 right-2 rounded-md p-1 text-zinc-500 opacity-0 transition hover:bg-red-500/15 hover:text-red-300 group-hover:opacity-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+
+      <div className="border-t border-zinc-800/80 px-3 py-2.5 text-[11px] text-zinc-500">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-1.5">
+            <Shield className="h-3.5 w-3.5 text-emerald-400" />
+            <span>{t.sqliteStorage}</span>
+          </div>
+          {authRequired && (
+            <button
+              type="button"
+              onClick={onLogout}
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
+              title={t.lock}
+            >
+              <LogOut className="h-3 w-3" />
+              {t.lock}
+            </button>
+          )}
+        </div>
+      </div>
+    </aside>
+  );
+}

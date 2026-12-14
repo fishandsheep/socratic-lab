@@ -1,0 +1,211 @@
+import type {
+  AgentDescriptor,
+  AgentId,
+  ApprovalRequest,
+  AuthStatusResponse,
+  LabEnvironmentState,
+  Locale,
+  MessageRecord,
+  SessionRecord,
+  StreamEvent,
+  TutorMode,
+} from '../shared/types.js';
+
+export class ApiError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    credentials: 'same-origin',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init?.headers ?? {}),
+    },
+    ...init,
+  });
+
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+    throw new ApiError(res.status, data.error || data.message || `HTTP ${res.status}`);
+  }
+  return (await res.json()) as T;
+}
+
+export interface LabDistroDescriptor {
+  id: 'base' | 'alpine';
+  name: string;
+  ready: boolean;
+  sizeBytes: number | null;
+  url?: string;
+  description: string;
+}
+
+export const api = {
+  getAuthStatus(): Promise<AuthStatusResponse> {
+    return requestJson('/api/auth/status');
+  },
+
+  login(token: string): Promise<{ ok: boolean; status: AuthStatusResponse }> {
+    return requestJson('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ token }),
+    });
+  },
+
+  logout(): Promise<{ ok: boolean }> {
+    return requestJson('/api/auth/logout', { method: 'POST' });
+  },
+
+  listAgents(): Promise<{ agents: AgentDescriptor[] }> {
+    return requestJson('/api/agents');
+  },
+
+  listSessions(): Promise<{ sessions: SessionRecord[] }> {
+    return requestJson('/api/sessions');
+  },
+
+  createSession(input: {
+    title?: string;
+    topic?: string;
+    agentId: AgentId;
+    modelId?: string | null;
+    tutorMode?: TutorMode;
+  }): Promise<{ session: SessionRecord }> {
+    return requestJson('/api/sessions', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  getSession(id: string): Promise<{
+    session: SessionRecord;
+    messages: MessageRecord[];
+    running: boolean;
+    pendingApprovals: ApprovalRequest[];
+  }> {
+    return requestJson(`/api/sessions/${encodeURIComponent(id)}`);
+  },
+
+  updateSession(
+    id: string,
+    patch: Partial<{
+      title: string;
+      topic: string;
+      agentId: AgentId;
+      modelId: string | null;
+      tutorMode: TutorMode;
+    }>,
+  ): Promise<{ session: SessionRecord }> {
+    return requestJson(`/api/sessions/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  },
+
+  deleteSession(id: string): Promise<{ ok: boolean }> {
+    return requestJson(`/api/sessions/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  sendMessage(
+    sessionId: string,
+    content: string,
+    options?: {
+      terminalContext?: string | null;
+      labEnv?: LabEnvironmentState | null;
+      locale?: Locale;
+    },
+  ): Promise<{
+    userMessage: MessageRecord;
+    assistantMessageId: string;
+    session: SessionRecord;
+  }> {
+    return requestJson(`/api/sessions/${encodeURIComponent(sessionId)}/messages`, {
+      method: 'POST',
+      body: JSON.stringify({
+        content,
+        terminalContext: options?.terminalContext || undefined,
+        labEnv: options?.labEnv || undefined,
+        locale: options?.locale || 'zh',
+      }),
+    });
+  },
+
+  cancelTurn(sessionId: string): Promise<{ ok: boolean }> {
+    return requestJson(`/api/sessions/${encodeURIComponent(sessionId)}/cancel`, {
+      method: 'POST',
+    });
+  },
+
+  resolveApproval(
+    sessionId: string,
+    approvalId: string,
+    optionId: string,
+  ): Promise<{ ok: boolean }> {
+    return requestJson(
+      `/api/sessions/${encodeURIComponent(sessionId)}/approvals/${encodeURIComponent(approvalId)}`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ optionId }),
+      },
+    );
+  },
+
+  listLabDistros(): Promise<{ distros: LabDistroDescriptor[] }> {
+    return requestJson('/api/lab/distros');
+  },
+
+  prepareLabDistro(name: 'alpine'): Promise<{ ok: boolean; url: string; sizeBytes: number }> {
+    return requestJson(`/api/lab/distros/${name}/prepare`, { method: 'POST' });
+  },
+};
+
+export function subscribeSessionEvents(
+  sessionId: string,
+  onEvent: (event: StreamEvent) => void,
+  onError?: () => void,
+): () => void {
+  const es = new EventSource(`/api/sessions/${encodeURIComponent(sessionId)}/events`, {
+    withCredentials: true,
+  });
+
+  const eventTypes: StreamEvent['type'][] = [
+    'connected',
+    'status',
+    'session_info',
+    'turn_start',
+    'thinking_delta',
+    'text_delta',
+    'tool_call',
+    'approval_required',
+    'approval_resolved',
+    'usage',
+    'turn_done',
+    'error',
+  ];
+
+  for (const type of eventTypes) {
+    es.addEventListener(type, (ev) => {
+      try {
+        const parsed = JSON.parse((ev as MessageEvent).data) as StreamEvent;
+        onEvent(parsed);
+      } catch {
+        // Ignore malformed SSE payload
+      }
+    });
+  }
+
+  es.onerror = () => {
+    onError?.();
+  };
+
+  return () => {
+    es.close();
+  };
+}

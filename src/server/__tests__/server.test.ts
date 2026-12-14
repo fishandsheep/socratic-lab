@@ -1,0 +1,283 @@
+import { describe, it, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { LearningStore } from '../db.js';
+import { AuthManager } from '../auth.js';
+import { AgentOrchestrator } from '../agents/registry.js';
+import { CodexAppServerAdapter } from '../agents/codex.js';
+import { LabDistroManager } from '../lab.js';
+import { createApp } from '../app.js';
+import type { AgentAdapter } from '../agents/types.js';
+import type { AgentDescriptor, StreamEvent } from '../../shared/types.js';
+
+function createStubAdapter(onApproval?: () => void): AgentAdapter {
+  return {
+    id: 'antigravity',
+    async describe(): Promise<AgentDescriptor> {
+      return {
+        id: 'antigravity',
+        name: 'Stub Agent',
+        protocol: 'acp',
+        command: 'stub',
+        installed: true,
+        verifiedOnHost: true,
+        status: 'connected',
+        models: [{ id: 'test-model', name: 'Test Model' }],
+      };
+    },
+    async startSession() {
+      return {
+        remoteSessionId: 'remote-1',
+        models: [{ id: 'test-model', name: 'Test Model' }],
+        currentModelId: 'test-model',
+        resumed: false,
+      };
+    },
+    async sendTurn(opts) {
+      opts.emit({ type: 'thinking_delta', delta: 'Planning a Socratic question...' });
+      if (opts.prompt.includes('TRIGGER_APPROVAL')) {
+        onApproval?.();
+        const decision = await opts.requestApproval({
+          toolCallId: 'tc-1',
+          title: 'Run shell probe',
+          kind: 'execute',
+          command: 'uname -a',
+          options: [
+            { id: 'allow_once', label: 'Allow Once', kind: 'allow_once' },
+            { id: 'deny', label: 'Deny', kind: 'deny' },
+          ],
+        });
+        opts.emit({ type: 'text_delta', delta: `Approval decision: ${decision}` });
+      } else {
+        opts.emit({ type: 'text_delta', delta: 'What do you think happens when fork() returns 0?' });
+      }
+      return { stopReason: 'end_turn' };
+    },
+    async cancelTurn() {},
+    async dispose() {},
+  };
+}
+
+describe('Socratic Lab backend', () => {
+  const tempDir = mkdtempSync(join(tmpdir(), 'socratic-lab-test-'));
+
+  after(() => {
+    rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it('persists sessions and messages in SQLite and restores them across store instances', () => {
+    const dbPath = join(tempDir, 'history.db');
+    const store1 = new LearningStore(dbPath);
+    const session = store1.createSession({
+      title: 'Linux Processes',
+      topic: 'fork & exec',
+      agentId: 'antigravity',
+      tutorMode: 'socratic',
+    });
+    store1.addMessage({
+      sessionId: session.id,
+      role: 'user',
+      content: 'Teach me fork()',
+      terminalContext: '$ uname -s\nLinux',
+    });
+    store1.addMessage({
+      sessionId: session.id,
+      role: 'assistant',
+      content: 'What value does fork() return in the child process?',
+      thinking: 'Check baseline intuition.',
+    });
+    store1.close();
+
+    // Reopen fresh instance to prove persistence
+    const store2 = new LearningStore(dbPath);
+    const loadedSession = store2.getSession(session.id);
+    assert.ok(loadedSession);
+    assert.equal(loadedSession.title, 'Linux Processes');
+    const msgs = store2.listMessages(session.id);
+    assert.equal(msgs.length, 2);
+    assert.equal(msgs[0].terminalContext, '$ uname -s\nLinux');
+    assert.equal(msgs[1].thinking, 'Check baseline intuition.');
+    store2.close();
+  });
+
+  it('enforces token authentication for remote/proxied requests and sets COOP/COEP headers', async () => {
+    const store = new LearningStore(':memory:');
+    const auth = new AuthManager({
+      token: 'super-secret-test-token-123456',
+      tokenSource: 'env',
+      requireAuthLocal: false,
+    });
+    const orchestrator = new AgentOrchestrator(store, process.cwd(), [createStubAdapter()]);
+    const app = createApp({
+      store,
+      auth,
+      orchestrator,
+      labDistros: new LabDistroManager(tempDir),
+    });
+
+    // Localhost works without token by default and has COOP/COEP
+    const localRes = await app.request('http://127.0.0.1:3737/api/sessions');
+    assert.equal(localRes.status, 200);
+    assert.equal(localRes.headers.get('cross-origin-opener-policy'), 'same-origin');
+    assert.equal(localRes.headers.get('cross-origin-embedder-policy'), 'credentialless');
+
+    // Proxied/remote request without token MUST be rejected with 401
+    const remoteBlocked = await app.request('http://127.0.0.1:3737/api/sessions', {
+      headers: { 'x-forwarded-for': '203.0.113.42' },
+    });
+    assert.equal(remoteBlocked.status, 401);
+
+    // Login with wrong token fails
+    const badLogin = await app.request('http://127.0.0.1:3737/api/auth/login', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-forwarded-for': '203.0.113.42',
+      },
+      body: JSON.stringify({ token: 'wrong-token' }),
+    });
+    assert.equal(badLogin.status, 401);
+
+    // Login with valid token sets HttpOnly cookie and grants access
+    const goodLogin = await app.request('http://127.0.0.1:3737/api/auth/login', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-forwarded-for': '203.0.113.42',
+        'x-forwarded-proto': 'https',
+      },
+      body: JSON.stringify({ token: 'super-secret-test-token-123456' }),
+    });
+    assert.equal(goodLogin.status, 200);
+    const cookie = goodLogin.headers.get('set-cookie');
+    assert.ok(cookie && cookie.includes('HttpOnly') && cookie.includes('Secure'));
+
+    const remoteAuthed = await app.request('http://127.0.0.1:3737/api/sessions', {
+      headers: {
+        'x-forwarded-for': '203.0.113.42',
+        cookie: cookie.split(';')[0],
+      },
+    });
+    assert.equal(remoteAuthed.status, 200);
+
+    // APK mirror proxy MUST reject path traversal or non-alpine paths
+    const traversal = await app.request('http://127.0.0.1:3737/api/lab/apk/alpine/%2e%2e/%2e%2e/etc/passwd');
+    assert.ok(traversal.status === 400 || traversal.status === 404);
+    const encodedDots = await app.request('http://127.0.0.1:3737/api/lab/apk/alpine/v3.24/..%252fsecret');
+    assert.equal(encodedDots.status, 400);
+    const nonAlpine = await app.request('http://127.0.0.1:3737/api/lab/apk/secret/file');
+    assert.equal(nonAlpine.status, 400);
+
+    await orchestrator.dispose();
+    store.close();
+  });
+
+  it('streams assistant events and handles interactive tool approval flow', async () => {
+    const store = new LearningStore(':memory:');
+    const auth = new AuthManager({
+      token: 'super-secret-test-token-123456',
+      tokenSource: 'env',
+      requireAuthLocal: false,
+    });
+    const orchestrator = new AgentOrchestrator(store, process.cwd(), [createStubAdapter()]);
+    const session = store.createSession({ agentId: 'antigravity', tutorMode: 'socratic' });
+
+    const seen: StreamEvent[] = [];
+    let resolvedDone: (() => void) | null = null;
+    const donePromise = new Promise<void>((r) => {
+      resolvedDone = r;
+    });
+
+    const unsub = orchestrator.subscribe(session.id, (ev) => {
+      seen.push(ev);
+      if (ev.type === 'approval_required') {
+        orchestrator.resolveApproval(ev.approval.approvalId, 'allow_once');
+      }
+      if (ev.type === 'turn_done') {
+        resolvedDone?.();
+      }
+    });
+
+    await orchestrator.sendUserMessage({
+      sessionId: session.id,
+      content: 'TRIGGER_APPROVAL test',
+    });
+
+    await donePromise;
+    unsub();
+
+    assert.ok(seen.some((e) => e.type === 'thinking_delta'));
+    assert.ok(seen.some((e) => e.type === 'approval_required'));
+    assert.ok(seen.some((e) => e.type === 'approval_resolved' && e.decision === 'allow_once'));
+    assert.ok(seen.some((e) => e.type === 'text_delta' && e.delta.includes('allow_once')));
+
+    const saved = store.listMessages(session.id);
+    assert.equal(saved.length, 2);
+    assert.equal(saved[1].content, 'Approval decision: allow_once');
+
+    await orchestrator.dispose();
+    store.close();
+  });
+
+  it('speaks the codex app-server JSON-RPC lifecycle including bidirectional approval', async () => {
+    const fakeCodexPath = join(tempDir, 'fake-codex');
+    writeFileSync(
+      fakeCodexPath,
+      `#!/usr/bin/env node
+const readline = require('node:readline');
+const rl = readline.createInterface({ input: process.stdin });
+function send(obj) { process.stdout.write(JSON.stringify(obj) + '\\n'); }
+let pendingThreadId = null;
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') {
+    send({ id: msg.id, result: { serverInfo: { name: 'fake-codex', version: '0.1.0' } } });
+  } else if (msg.method === 'thread/start') {
+    send({ id: msg.id, result: { thread: { id: 'thr_123' } } });
+  } else if (msg.method === 'turn/start') {
+    pendingThreadId = msg.params.threadId;
+    send({ id: msg.id, result: { turn: { id: 'turn_1' } } });
+    send({ method: 'item/reasoning/textDelta', params: { threadId: pendingThreadId, delta: 'Checking student...' } });
+    send({ id: 99, method: 'item/commandExecution/requestApproval', params: { threadId: pendingThreadId, itemId: 'cmd_1', command: 'ls -la', reason: 'Inspect lab' } });
+  } else if (msg.id === 99 && msg.result) {
+    send({ method: 'item/agentMessage/delta', params: { threadId: pendingThreadId, delta: 'Codex saw: ' + msg.result.decision } });
+    send({ method: 'turn/completed', params: { threadId: pendingThreadId, turn: { id: 'turn_1', status: 'completed' } } });
+  }
+});
+`,
+      { mode: 0o755 },
+    );
+    chmodSync(fakeCodexPath, 0o755);
+
+    const adapter = new CodexAppServerAdapter(fakeCodexPath);
+    const started = await adapter.startSession({ cwd: tempDir });
+    assert.equal(started.remoteSessionId, 'thr_123');
+
+    const deltas: string[] = [];
+    const thoughts: string[] = [];
+    let approvalCommand: string | undefined;
+
+    const result = await adapter.sendTurn({
+      remoteSessionId: started.remoteSessionId,
+      prompt: 'Teach me Linux pipes',
+      emit: (ev) => {
+        if (ev.type === 'text_delta') deltas.push(ev.delta);
+        if (ev.type === 'thinking_delta') thoughts.push(ev.delta);
+      },
+      requestApproval: async (req) => {
+        approvalCommand = req.command;
+        return 'accept';
+      },
+    });
+
+    assert.equal(result.stopReason, 'completed');
+    assert.equal(approvalCommand, 'ls -la');
+    assert.equal(thoughts.join(''), 'Checking student...');
+    assert.equal(deltas.join(''), 'Codex saw: accept');
+
+    await adapter.dispose();
+  });
+});
