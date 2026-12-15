@@ -37,8 +37,8 @@ export function AuthGate({ note, locale, onToggleLocale, onAuthenticated }: Auth
       <div className="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-900/80 p-6 shadow-2xl backdrop-blur">
         <div className="mb-5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-400">
-              <Lock className="h-5 w-5" />
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-800 bg-zinc-950 text-zinc-200">
+              <Lock className="h-4 w-4" />
             </div>
             <div>
               <h1 className="text-lg font-semibold text-zinc-100">{t.authTitle}</h1>
@@ -80,7 +80,7 @@ export function AuthGate({ note, locale, onToggleLocale, onAuthenticated }: Auth
                 value={token}
                 onChange={(e) => setToken(e.target.value)}
                 placeholder={t.authTokenPlaceholder}
-                className="w-full rounded-xl border border-zinc-700 bg-zinc-950 py-2.5 pr-3 pl-9 text-sm text-zinc-100 placeholder-zinc-500 outline-none focus:border-amber-500/70 focus:ring-2 focus:ring-amber-500/20"
+                className="w-full rounded-xl border border-zinc-800 bg-zinc-950 py-2.5 pr-3 pl-9 text-sm text-zinc-100 placeholder-zinc-600 outline-none focus:border-zinc-600 focus:ring-2 focus:ring-zinc-700/30"
               />
             </div>
           </div>
@@ -94,7 +94,7 @@ export function AuthGate({ note, locale, onToggleLocale, onAuthenticated }: Auth
           <button
             type="submit"
             disabled={submitting || !token.trim()}
-            className="w-full rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-50"
+            className="w-full rounded-xl bg-zinc-100 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition hover:bg-white disabled:cursor-not-allowed disabled:opacity-40"
           >
             {submitting ? t.authVerifying : t.authUnlock}
           </button>

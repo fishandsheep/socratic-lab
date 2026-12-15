@@ -10,7 +10,11 @@ import { AgentOrchestrator } from '../agents/registry.js';
 import { CodexAppServerAdapter } from '../agents/codex.js';
 import { LabDistroManager } from '../lab.js';
 import { createApp } from '../app.js';
-import { parseSkillMapFromMarkdown } from '../../shared/socratic.js';
+import {
+  parseLabSetupPlan,
+  parseSkillMapFromMarkdown,
+  stripLabSetupBlocks,
+} from '../../shared/socratic.js';
 import { buildMarkdownExport } from '../../web/utils/exportNotes.js';
 import type { AgentAdapter } from '../agents/types.js';
 import type { AgentDescriptor, StreamEvent } from '../../shared/types.js';
@@ -27,14 +31,40 @@ function createStubAdapter(onApproval?: () => void): AgentAdapter {
         installed: true,
         verifiedOnHost: true,
         status: 'connected',
-        models: [{ id: 'test-model', name: 'Test Model' }],
+        models: [
+          {
+            id: 'test-model',
+            name: 'Test Model',
+            providerId: 'test',
+            providerName: 'Test',
+            displayName: 'Test Model',
+          },
+        ],
+        effortOptions: [
+          { id: 'low', name: 'Low' },
+          { id: 'high', name: 'High' },
+        ],
+        defaultEffort: 'high',
       };
     },
     async startSession() {
       return {
         remoteSessionId: 'remote-1',
-        models: [{ id: 'test-model', name: 'Test Model' }],
+        models: [
+          {
+            id: 'test-model',
+            name: 'Test Model',
+            providerId: 'test',
+            providerName: 'Test',
+            displayName: 'Test Model',
+          },
+        ],
         currentModelId: 'test-model',
+        effortOptions: [
+          { id: 'low', name: 'Low' },
+          { id: 'high', name: 'High' },
+        ],
+        currentEffort: 'high',
         resumed: false,
       };
     },
@@ -319,16 +349,45 @@ rl.on('line', (line) => {
           installed: true,
           verifiedOnHost: true,
           status: 'connected',
-          models: [{ id: 'm1', name: 'Model One' }],
+          models: [
+            {
+              id: 'm1',
+              name: 'Model One',
+              providerId: 'stub',
+              providerName: 'Stub',
+              displayName: 'Model One',
+            },
+          ],
+          effortOptions: [],
         };
       },
       async probeModels() {
-        return { models: [{ id: 'm1', name: 'Model One' }], defaultModelId: 'm1' };
+        return {
+          models: [
+            {
+              id: 'm1',
+              name: 'Model One',
+              providerId: 'stub',
+              providerName: 'Stub',
+              displayName: 'Model One',
+            },
+          ],
+          defaultModelId: 'm1',
+          effortOptions: [],
+        };
       },
       async startSession() {
         return {
           remoteSessionId: 'r-slow',
-          models: [{ id: 'm1', name: 'Model One' }],
+          models: [
+            {
+              id: 'm1',
+              name: 'Model One',
+              providerId: 'stub',
+              providerName: 'Stub',
+              displayName: 'Model One',
+            },
+          ],
           currentModelId: 'm1',
           resumed: false,
         };
@@ -345,7 +404,7 @@ rl.on('line', (line) => {
 
     const orchestrator = new AgentOrchestrator(store, process.cwd(), [slowAdapter]);
     const probed = await orchestrator.probeAgent('antigravity');
-    assert.equal(probed.models.length, 1);
+    assert.equal(probed.agent.models.length, 1);
 
     const session = store.createSession({ agentId: 'antigravity', tutorMode: 'socratic' });
     await orchestrator.sendUserMessage({ sessionId: session.id, content: 'show progress' });
@@ -407,6 +466,8 @@ rl.on('line', (line) => {
         topic: 'Git',
         agentId: 'antigravity',
         modelId: 'm1',
+        reasoningEffort: 'high',
+        thinkingEnabled: true,
         remoteSessionId: null,
         tutorMode: 'socratic',
         skillMap: latest,
@@ -494,5 +555,147 @@ rl.on('line', (line) => {
     assert.equal(readFileSync(counterPath, 'utf8'), '1');
 
     await adapter.dispose();
+  });
+
+  it('parses AI lab-setup blocks safely, rejects invalid package names, and persists reasoningEffort', () => {
+    const reply = [
+      '我们先准备一个轻量网络实验环境。',
+      '```lab-setup',
+      JSON.stringify({
+        packages: ['curl', 'bind-tools', 'evil; rm -rf /', 'jq'],
+        commands: ['mkdir -p ~/sandbox/net'],
+        note: 'Networking tools',
+      }),
+      '```',
+      '请问执行 `dig example.com` 之前，你觉得它会先查本地缓存还是直接连根服务器？',
+    ].join('\n');
+
+    const plan = parseLabSetupPlan(reply);
+    assert.ok(plan);
+    assert.deepEqual(plan.packages, ['curl', 'bind-tools', 'jq']);
+    assert.deepEqual(plan.commands, ['mkdir -p ~/sandbox/net']);
+    assert.equal(plan.note, 'Networking tools');
+
+    const cleaned = stripLabSetupBlocks(reply);
+    assert.ok(!cleaned.includes('lab-setup'));
+    assert.ok(cleaned.includes('dig example.com'));
+
+    // Verify reasoningEffort & thinkingEnabled persistence in SQLite
+    const store = new LearningStore(':memory:');
+    const created = store.createSession({
+      agentId: 'antigravity',
+      modelId: 'gemini-4-neon',
+      reasoningEffort: 'xhigh',
+      thinkingEnabled: false,
+    });
+    assert.equal(created.reasoningEffort, 'xhigh');
+    assert.equal(created.thinkingEnabled, false);
+
+    const updated = store.updateSession(created.id, {
+      reasoningEffort: 'low',
+      thinkingEnabled: true,
+    });
+    assert.equal(updated?.reasoningEffort, 'low');
+    assert.equal(updated?.thinkingEnabled, true);
+
+    // Switching agents resets modelId and reasoningEffort
+    const switched = store.updateSession(created.id, { agentId: 'opencode' });
+    assert.equal(switched?.agentId, 'opencode');
+    assert.equal(switched?.reasoningEffort, null);
+    store.close();
+  });
+
+  it('runs isolated background repair via /api/lab/repair without touching main session messages', async () => {
+    const store = new LearningStore(':memory:');
+    const auth = new AuthManager({
+      token: 'super-secret-test-token-123456',
+      tokenSource: 'env',
+      requireAuthLocal: false,
+    });
+    let helperDisposed = false;
+    const repairFactory = (): AgentAdapter => ({
+      id: 'antigravity',
+      async describe() {
+        return {
+          id: 'antigravity',
+          name: 'Helper Subprocess',
+          protocol: 'acp',
+          command: 'stub',
+          installed: true,
+          verifiedOnHost: true,
+          status: 'connected',
+          models: [],
+          effortOptions: [],
+        };
+      },
+      async startSession() {
+        return { remoteSessionId: 'ephemeral-1', models: [], resumed: false };
+      },
+      async sendTurn(opts) {
+        opts.emit({
+          type: 'text_delta',
+          delta: JSON.stringify({
+            diagnosis: 'gcc 解压占用过大导致虚拟磁盘空间不足 (ENOSPC)',
+            impact: '暂时无法使用 gcc 编译 C 程序，但可继续苏格拉底问答或使用更轻量的 tcc。',
+            suggestion: '改用轻量编译器 tcc，或点击重置终端磁盘。',
+            canRetry: true,
+            retryPlan: { packages: ['tcc', 'musl-dev'], note: '改用轻量 tcc' },
+          }),
+        });
+        return { stopReason: 'end_turn' };
+      },
+      async cancelTurn() {},
+      async dispose() {
+        helperDisposed = true;
+      },
+    });
+
+    const orchestrator = new AgentOrchestrator(
+      store,
+      process.cwd(),
+      [createStubAdapter()],
+      repairFactory,
+    );
+    const app = createApp({
+      store,
+      auth,
+      orchestrator,
+      labDistros: new LabDistroManager(tempDir),
+    });
+
+    const ses = store.createSession({ agentId: 'antigravity', tutorMode: 'socratic' });
+    const res = await app.request('http://127.0.0.1:3737/api/lab/repair', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        agentId: 'antigravity',
+        locale: 'zh',
+        failed: {
+          ok: false,
+          plan: { packages: ['gcc', 'gdb', 'musl-dev'] },
+          exitCode: 1,
+          stderr: 'No space left on device',
+        },
+      }),
+    });
+
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as {
+      repair: {
+        diagnosis: string;
+        impact: string;
+        canRetry: boolean;
+        retryPlan: { packages: string[] } | null;
+      };
+    };
+    assert.equal(helperDisposed, true);
+    assert.equal(body.repair.canRetry, true);
+    assert.deepEqual(body.repair.retryPlan?.packages, ['tcc', 'musl-dev']);
+    assert.ok(body.repair.impact.includes('C 程序'));
+    // Main session messages must remain completely untouched (0 messages)!
+    assert.equal(store.listMessages(ses.id).length, 0);
+
+    await orchestrator.dispose();
+    store.close();
   });
 });

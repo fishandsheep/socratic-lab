@@ -5,13 +5,20 @@ import type {
   AgentId,
   ApprovalRequest,
   LabEnvironmentState,
+  LabRepairResponse,
+  LabSetupResult,
   Locale,
   MessageRecord,
   StreamEvent,
   ToolCallRecord,
   UsageInfo,
 } from '../../shared/types.js';
-import { formatTurnPrompt, parseSkillMapFromMarkdown } from '../../shared/socratic.js';
+import {
+  formatTurnPrompt,
+  parseLabSetupPlan,
+  parseSkillMapFromMarkdown,
+  stripLabSetupBlocks,
+} from '../../shared/socratic.js';
 import type { LearningStore } from '../db.js';
 import { createAntigravityAdapter } from './antigravity.js';
 import { createOpenCodeAdapter } from './opencode.js';
@@ -43,9 +50,17 @@ export class AgentOrchestrator {
   private readonly store: LearningStore;
   private readonly workspaceCwd: string;
 
-  constructor(store: LearningStore, workspaceCwd: string, customAdapters?: AgentAdapter[]) {
+  private readonly customAdapterFactory?: (id: AgentId) => AgentAdapter | null;
+
+  constructor(
+    store: LearningStore,
+    workspaceCwd: string,
+    customAdapters?: AgentAdapter[],
+    customAdapterFactory?: (id: AgentId) => AgentAdapter | null,
+  ) {
     this.store = store;
     this.workspaceCwd = workspaceCwd;
+    this.customAdapterFactory = customAdapterFactory;
     const list = customAdapters ?? [
       createAntigravityAdapter(),
       createOpenCodeAdapter(),
@@ -54,6 +69,185 @@ export class AgentOrchestrator {
     for (const adapter of list) {
       this.adapters.set(adapter.id, adapter);
     }
+  }
+
+  private createEphemeralAdapter(id: AgentId): AgentAdapter {
+    if (this.customAdapterFactory) {
+      const created = this.customAdapterFactory(id);
+      if (created) return created;
+    }
+    if (id === 'antigravity') return createAntigravityAdapter();
+    if (id === 'opencode') return createOpenCodeAdapter();
+    return new CodexAppServerAdapter();
+  }
+
+  /**
+   * Runs an isolated, short-lived subprocess agent to diagnose a failed Unkernel
+   * auto-setup without touching or blocking the learner's main chat session.
+   */
+  async repairLabSetup(input: {
+    agentId: AgentId;
+    modelId?: string | null;
+    locale: Locale;
+    failed: LabSetupResult;
+    labEnv?: LabEnvironmentState | null;
+  }): Promise<LabRepairResponse> {
+    const isZh = input.locale === 'zh';
+    const fallbackImpact = isZh
+      ? '右侧终端暂未安装该主题所需的额外工具，涉及这些命令的实操实验将暂时无法直接运行；但你可以继续与左侧导师进行概念问答，或点击「重置磁盘」清空旧缓存后重试。'
+      : 'The requested packages are not installed in the Practice Lab terminal, so commands depending on them will not run yet. You can still continue Socratic Q&A or click "Reset Disk" to free space and retry.';
+
+    const helper = this.createEphemeralAdapter(input.agentId);
+    try {
+      const desc = await helper.describe();
+      if (!desc.installed) {
+        return {
+          diagnosis: isZh
+            ? `当前 Agent (${desc.name}) 未在本机安装，无法启动后台修复子进程。`
+            : `Agent (${desc.name}) is not installed locally, so background repair could not run.`,
+          impact: fallbackImpact,
+          suggestion: isZh
+            ? '请检查终端错误信息，或点击终端顶部「重置磁盘」按钮释放空间。'
+            : 'Check the terminal error details or click "Reset Disk" in Practice Lab.',
+          canRetry: false,
+          retryPlan: null,
+        };
+      }
+
+      const started = await helper.startSession({
+        cwd: this.workspaceCwd,
+        modelId: input.modelId ?? null,
+        reasoningEffort: null,
+      });
+
+      const failed = input.failed;
+      const details = [
+        `packages: ${failed.plan.packages.join(', ') || '(none)'}`,
+        `commands: ${(failed.plan.commands ?? []).join(' && ') || '(none)'}`,
+        failed.exitCode !== undefined ? `exitCode: ${failed.exitCode}` : null,
+        failed.stderr ? `stderr:\n${failed.stderr.slice(-2000)}` : null,
+        failed.stdout ? `stdout:\n${failed.stdout.slice(-1000)}` : null,
+        failed.error && !failed.stderr ? `error: ${failed.error}` : null,
+        failed.diskFree ? `disk (df -h):\n${failed.diskFree}` : null,
+        input.labEnv?.installedTools?.length
+          ? `already_installed: ${input.labEnv.installedTools.join(', ')}`
+          : null,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const prompt = [
+        'You are an isolated background repair helper for Socratic Lab (in-browser Alpine Linux 3.24 aarch64 VM with a compact persistent disk).',
+        isZh
+          ? '请用简洁清晰的简体中文填写 JSON 字段。'
+          : 'Write all human-readable JSON fields in concise English.',
+        'Diagnose why automatic environment provisioning failed and decide whether a corrected lightweight Alpine `apk` retryPlan can fix it.',
+        'Rules:',
+        '- If the failure is ENOSPC / disk full, only set canRetry=true if a MUCH lighter package exists (e.g. `tcc` + `musl-dev` instead of `gcc` + `gdb`) or clean temporary files; otherwise set canRetry=false and suggest clicking "Reset Disk".',
+        '- If a Debian/Ubuntu package name was used (e.g. `sqlite3`, `dnsutils`, `net-tools`, `netcat`), replace it with the real Alpine package (`sqlite`, `bind-tools`, `iproute2`, `netcat-openbsd`) and set canRetry=true.',
+        '- Output ONLY a valid JSON object matching this exact schema (no extra commentary):',
+        '{"diagnosis":"...","impact":"...","suggestion":"...","canRetry":true,"retryPlan":{"packages":["..."],"commands":["..."],"note":"..."}}',
+        '- Set retryPlan to null if canRetry is false.',
+        '',
+        'Failure diagnostics:',
+        details,
+      ].join('\n');
+
+      let rawOutput = '';
+      await helper.sendTurn({
+        remoteSessionId: started.remoteSessionId,
+        prompt,
+        modelId: input.modelId ?? null,
+        reasoningEffort: null,
+        emit: (ev) => {
+          if (ev.type === 'text_delta') rawOutput += ev.delta;
+        },
+        // Never request interactive host tool approvals from background repair subprocess
+        requestApproval: async () => '__cancelled__',
+      });
+
+      return this.parseRepairResponse(rawOutput, failed, input.locale, fallbackImpact);
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      return {
+        diagnosis: isZh
+          ? `后台修复子进程未能完成诊断：${errMsg}`
+          : `Background repair subprocess failed: ${errMsg}`,
+        impact: fallbackImpact,
+        suggestion: isZh
+          ? '你可以查看下方原始报错，或点击终端顶部「重置磁盘」后重试。'
+          : 'Review the error details below or click "Reset Disk" in the terminal header.',
+        canRetry: false,
+        retryPlan: null,
+      };
+    } finally {
+      await helper.dispose().catch(() => {});
+    }
+  }
+
+  private parseRepairResponse(
+    raw: string,
+    failed: LabSetupResult,
+    locale: Locale,
+    fallbackImpact: string,
+  ): LabRepairResponse {
+    const isZh = locale === 'zh';
+    const jsonMatch =
+      /```(?:json)?\s*\n([\s\S]*?)```/i.exec(raw) ?? /(\{[\s\S]*\})/.exec(raw);
+    if (jsonMatch) {
+      try {
+        const parsed = JSON.parse(jsonMatch[1].trim()) as {
+          diagnosis?: unknown;
+          impact?: unknown;
+          suggestion?: unknown;
+          canRetry?: unknown;
+          retryPlan?: {
+            packages?: unknown;
+            commands?: unknown;
+            note?: unknown;
+          } | null;
+        };
+        let retryPlan: LabRepairResponse['retryPlan'] = null;
+        if (parsed.canRetry && parsed.retryPlan && typeof parsed.retryPlan === 'object') {
+          const synthetic = `\`\`\`lab-setup\n${JSON.stringify(parsed.retryPlan)}\n\`\`\``;
+          retryPlan = parseLabSetupPlan(synthetic);
+        }
+        return {
+          diagnosis:
+            typeof parsed.diagnosis === 'string' && parsed.diagnosis.trim()
+              ? parsed.diagnosis.trim()
+              : failed.error || (isZh ? '终端环境初始化失败' : 'Environment setup failed'),
+          impact:
+            typeof parsed.impact === 'string' && parsed.impact.trim()
+              ? parsed.impact.trim()
+              : fallbackImpact,
+          suggestion:
+            typeof parsed.suggestion === 'string' && parsed.suggestion.trim()
+              ? parsed.suggestion.trim()
+              : isZh
+                ? '可尝试点击终端顶部的「重置磁盘」按钮后重试。'
+                : 'Try clicking "Reset Disk" in the Practice Lab header and retrying.',
+          canRetry: Boolean(parsed.canRetry && retryPlan),
+          retryPlan,
+        };
+      } catch {
+        // Fall through to lab-setup block / raw text fallback
+      }
+    }
+
+    const fallbackPlan = parseLabSetupPlan(raw);
+    return {
+      diagnosis:
+        raw.trim().slice(0, 320) ||
+        failed.error ||
+        (isZh ? '终端依赖安装返回非零退出码。' : 'Package installation exited with an error.'),
+      impact: fallbackImpact,
+      suggestion: isZh
+        ? '可尝试点击终端顶部「重置磁盘」清空旧缓存，或继续纯问答学习。'
+        : 'Try clicking "Reset Disk" to clear cached files, or continue with Q&A.',
+      canRetry: Boolean(fallbackPlan),
+      retryPlan: fallbackPlan,
+    };
   }
 
   getAdapter(id: AgentId): AgentAdapter {
@@ -70,12 +264,32 @@ export class AgentOrchestrator {
     );
   }
 
-  async probeAgent(id: AgentId): Promise<AgentDescriptor> {
+  async probeAgent(
+    id: AgentId,
+    modelId?: string | null,
+  ): Promise<{
+    agent: AgentDescriptor;
+    modelId?: string | null;
+    effortOptions: NonNullable<AgentDescriptor['effortOptions']>;
+    defaultEffort?: string;
+  }> {
     const adapter = this.getAdapter(id);
+    let probed:
+      | {
+          effortOptions?: AgentDescriptor['effortOptions'];
+          defaultEffort?: string;
+        }
+      | undefined;
     if (adapter.probeModels) {
-      await adapter.probeModels(this.workspaceCwd);
+      probed = await adapter.probeModels(this.workspaceCwd, modelId);
     }
-    return adapter.describe();
+    const agent = await adapter.describe();
+    return {
+      agent,
+      modelId: modelId ?? agent.defaultModelId ?? null,
+      effortOptions: probed?.effortOptions ?? agent.effortOptions ?? [],
+      defaultEffort: probed?.defaultEffort ?? agent.defaultEffort,
+    };
   }
 
   getActiveTurn(sessionId: string): ActiveTurnSnapshot | null {
@@ -266,14 +480,29 @@ export class AgentOrchestrator {
       const started = await adapter.startSession({
         cwd: this.workspaceCwd,
         modelId: session.modelId,
+        reasoningEffort: session.thinkingEnabled ? session.reasoningEffort : null,
         resumeRemoteSessionId: session.remoteSessionId,
       });
 
+      const supportsNoneEffort = Boolean(
+        started.effortOptions?.some((o) => o.id === 'none'),
+      );
+      const effectiveTurnEffort = session.thinkingEnabled
+        ? session.reasoningEffort
+        : supportsNoneEffort
+          ? 'none'
+          : session.reasoningEffort;
+
       const sessionChanged = started.remoteSessionId !== session.remoteSessionId;
-      if (sessionChanged || (!session.modelId && started.currentModelId)) {
+      if (
+        sessionChanged ||
+        (!session.modelId && started.currentModelId) ||
+        (session.thinkingEnabled && !session.reasoningEffort && started.currentEffort)
+      ) {
         this.store.updateSession(sessionId, {
           remoteSessionId: started.remoteSessionId,
           modelId: session.modelId ?? started.currentModelId ?? null,
+          reasoningEffort: session.reasoningEffort ?? started.currentEffort ?? null,
         });
       }
 
@@ -282,6 +511,8 @@ export class AgentOrchestrator {
         remoteSessionId: started.remoteSessionId,
         models: started.models,
         currentModelId: session.modelId ?? started.currentModelId,
+        effortOptions: started.effortOptions,
+        currentEffort: session.reasoningEffort ?? started.currentEffort,
       });
 
       liveState.statusDetail = null;
@@ -302,6 +533,7 @@ export class AgentOrchestrator {
         labEnv: params.labEnv,
         tutorMode: session.tutorMode,
         locale: params.locale,
+        thinkingEnabled: session.thinkingEnabled,
         includeSystemPreamble: isFreshRemoteSession,
         historyTranscript,
       });
@@ -312,6 +544,7 @@ export class AgentOrchestrator {
         remoteSessionId: started.remoteSessionId,
         prompt: promptText,
         modelId: session.modelId,
+        reasoningEffort: effectiveTurnEffort,
         emit: (ev) => {
           if (ev.type === 'text_delta') {
             liveState.content += ev.delta;
@@ -321,6 +554,7 @@ export class AgentOrchestrator {
               delta: ev.delta,
             });
           } else if (ev.type === 'thinking_delta') {
+            if (!session.thinkingEnabled) return;
             liveState.thinking += ev.delta;
             this.emit(sessionId, {
               type: 'thinking_delta',
@@ -373,7 +607,13 @@ export class AgentOrchestrator {
         },
       });
 
-      const parsedSkillMap = parseSkillMapFromMarkdown(liveState.content, params.locale);
+      const labPlan = parseLabSetupPlan(liveState.content);
+      if (labPlan) {
+        this.emit(sessionId, { type: 'lab_setup', plan: labPlan });
+      }
+      const cleanContent = stripLabSetupBlocks(liveState.content);
+
+      const parsedSkillMap = parseSkillMapFromMarkdown(cleanContent, params.locale);
       if (parsedSkillMap) {
         this.store.updateSession(sessionId, { skillMap: parsedSkillMap });
         this.emit(sessionId, { type: 'skill_map', skillMap: parsedSkillMap });
@@ -383,7 +623,7 @@ export class AgentOrchestrator {
         id: assistantMessageId,
         sessionId,
         role: 'assistant',
-        content: liveState.content || '(Agent returned no text output.)',
+        content: cleanContent || '(Agent returned no text output.)',
         thinking: liveState.thinking || null,
         toolCalls: Array.from(liveState.toolCalls.values()),
         usage: liveState.usage,

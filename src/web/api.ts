@@ -1,10 +1,13 @@
 import type {
   ActiveTurnSnapshot,
   AgentDescriptor,
+  AgentEffortOption,
   AgentId,
   ApprovalRequest,
   AuthStatusResponse,
   LabEnvironmentState,
+  LabRepairResponse,
+  LabSetupResult,
   Locale,
   MessageRecord,
   SessionRecord,
@@ -66,9 +69,18 @@ export const api = {
     return requestJson('/api/agents');
   },
 
-  probeAgent(id: AgentId): Promise<{ agent: AgentDescriptor }> {
+  probeAgent(
+    id: AgentId,
+    modelId?: string | null,
+  ): Promise<{
+    agent: AgentDescriptor;
+    modelId?: string | null;
+    effortOptions: AgentEffortOption[];
+    defaultEffort?: string;
+  }> {
     return requestJson(`/api/agents/${encodeURIComponent(id)}/probe`, {
       method: 'POST',
+      body: JSON.stringify(modelId ? { modelId } : {}),
     });
   },
 
@@ -81,6 +93,8 @@ export const api = {
     topic?: string;
     agentId: AgentId;
     modelId?: string | null;
+    reasoningEffort?: string | null;
+    thinkingEnabled?: boolean;
     tutorMode?: TutorMode;
   }): Promise<{ session: SessionRecord }> {
     return requestJson('/api/sessions', {
@@ -106,6 +120,8 @@ export const api = {
       topic: string;
       agentId: AgentId;
       modelId: string | null;
+      reasoningEffort: string | null;
+      thinkingEnabled: boolean;
       tutorMode: TutorMode;
     }>,
   ): Promise<{ session: SessionRecord }> {
@@ -172,6 +188,19 @@ export const api = {
   prepareLabDistro(name: 'alpine'): Promise<{ ok: boolean; url: string; sizeBytes: number }> {
     return requestJson(`/api/lab/distros/${name}/prepare`, { method: 'POST' });
   },
+
+  repairLabSetup(input: {
+    agentId: AgentId;
+    modelId?: string | null;
+    locale: Locale;
+    failed: LabSetupResult;
+    labEnv?: LabEnvironmentState | null;
+  }): Promise<{ repair: LabRepairResponse }> {
+    return requestJson('/api/lab/repair', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
 };
 
 export function subscribeSessionEvents(
@@ -196,6 +225,7 @@ export function subscribeSessionEvents(
     'approval_resolved',
     'usage',
     'skill_map',
+    'lab_setup',
     'turn_done',
     'error',
   ];

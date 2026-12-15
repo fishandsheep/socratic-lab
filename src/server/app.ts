@@ -5,6 +5,7 @@ import { streamSSE } from 'hono/streaming';
 import type {
   AgentId,
   LabEnvironmentState,
+  LabSetupResult,
   Locale,
   StreamEvent,
   TutorMode,
@@ -106,9 +107,10 @@ export function createApp(deps: AppDependencies): Hono {
     if (!VALID_AGENTS.has(id)) {
       return c.json({ error: 'Invalid agent id' }, 400);
     }
+    const body = (await c.req.json().catch(() => ({}))) as { modelId?: string | null };
     try {
-      const agent = await orchestrator.probeAgent(id);
-      return c.json({ agent });
+      const result = await orchestrator.probeAgent(id, body.modelId ?? null);
+      return c.json(result);
     } catch (err) {
       return c.json(
         { error: err instanceof Error ? err.message : String(err) },
@@ -128,6 +130,8 @@ export function createApp(deps: AppDependencies): Hono {
       topic?: string;
       agentId?: AgentId;
       modelId?: string | null;
+      reasoningEffort?: string | null;
+      thinkingEnabled?: boolean;
       tutorMode?: TutorMode;
     };
 
@@ -141,6 +145,8 @@ export function createApp(deps: AppDependencies): Hono {
       topic: body.topic,
       agentId,
       modelId: body.modelId ?? null,
+      reasoningEffort: body.reasoningEffort ?? null,
+      thinkingEnabled: body.thinkingEnabled,
       tutorMode,
     });
     return c.json({ session }, 201);
@@ -171,6 +177,8 @@ export function createApp(deps: AppDependencies): Hono {
       topic?: string;
       agentId?: AgentId;
       modelId?: string | null;
+      reasoningEffort?: string | null;
+      thinkingEnabled?: boolean;
       tutorMode?: TutorMode;
     };
 
@@ -186,6 +194,8 @@ export function createApp(deps: AppDependencies): Hono {
       topic: body.topic,
       agentId: body.agentId,
       modelId: body.modelId,
+      reasoningEffort: body.reasoningEffort,
+      thinkingEnabled: body.thinkingEnabled,
       tutorMode: body.tutorMode,
     });
     if (!updated) {
@@ -346,6 +356,41 @@ export function createApp(deps: AppDependencies): Hono {
     }
     try {
       return await labDistros.serveRange(c, name);
+    } catch (err) {
+      return c.json(
+        { error: err instanceof Error ? err.message : String(err) },
+        502,
+      );
+    }
+  });
+
+  // Isolated subprocess repair for failed Unkernel auto-setup (does not touch main session)
+  api.post('/lab/repair', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      agentId?: AgentId;
+      modelId?: string | null;
+      locale?: Locale;
+      failed?: LabSetupResult;
+      labEnv?: LabEnvironmentState | null;
+    };
+
+    if (!body.failed || !body.failed.plan) {
+      return c.json({ error: 'failed setup diagnostics are required' }, 400);
+    }
+
+    const agentId: AgentId =
+      body.agentId && VALID_AGENTS.has(body.agentId) ? body.agentId : 'antigravity';
+    const locale: Locale = body.locale === 'en' ? 'en' : 'zh';
+
+    try {
+      const repair = await orchestrator.repairLabSetup({
+        agentId,
+        modelId: body.modelId ?? null,
+        locale,
+        failed: body.failed,
+        labEnv: body.labEnv ?? null,
+      });
+      return c.json({ repair });
     } catch (err) {
       return c.json(
         { error: err instanceof Error ? err.message : String(err) },

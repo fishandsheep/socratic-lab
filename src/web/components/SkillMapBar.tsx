@@ -17,7 +17,7 @@ export function SkillMapBar({ locale, skillMap, disabled, onRefresh }: SkillMapB
   const focusSkill = skillMap.skills.find((s) => s.isFocus);
 
   return (
-    <div className="border-b border-zinc-800/80 bg-zinc-900/45 px-4 py-2">
+    <div className="border-b border-zinc-800/70 bg-[#0b0b0e]/80 px-4 py-2">
       <div className="mx-auto max-w-3xl">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <button
@@ -26,17 +26,17 @@ export function SkillMapBar({ locale, skillMap, disabled, onRefresh }: SkillMapB
             className="flex min-w-0 flex-1 items-center gap-2 text-left"
           >
             {expanded ? (
-              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
             ) : (
-              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
             )}
-            <Award className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-            <span className="truncate text-xs font-medium text-zinc-200">
+            <Award className="h-3.5 w-3.5 shrink-0 text-amber-400/90" />
+            <span className="truncate text-xs font-medium text-zinc-300">
               {t.skillMapTitle}: {skillMap.topic}
             </span>
             {focusSkill && (
-              <span className="hidden items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] text-amber-300 sm:inline-flex">
-                <Target className="h-2.5 w-2.5" />
+              <span className="hidden items-center gap-1 rounded-full border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[10px] text-zinc-300 sm:inline-flex">
+                <Target className="h-2.5 w-2.5 text-amber-400" />
                 {focusSkill.name}
               </span>
             )}
@@ -44,13 +44,13 @@ export function SkillMapBar({ locale, skillMap, disabled, onRefresh }: SkillMapB
 
           <div className="flex items-center gap-2.5">
             <div className="flex items-center gap-2">
-              <div className="h-1.5 w-24 overflow-hidden rounded-full bg-zinc-800">
+              <div className="h-1.5 w-24 overflow-hidden rounded-full bg-zinc-800/90">
                 <div
-                  className="h-full rounded-full bg-gradient-to-r from-amber-500 to-emerald-400 transition-all duration-300"
+                  className="h-full rounded-full bg-emerald-400/85 transition-all duration-300"
                   style={{ width: `${Math.min(100, Math.max(0, skillMap.overallPercent))}%` }}
                 />
               </div>
-              <span className="font-mono text-[11px] font-semibold text-emerald-300">
+              <span className="font-mono text-[11px] font-medium text-zinc-300">
                 {skillMap.overallPercent}%
               </span>
             </div>
@@ -60,7 +60,7 @@ export function SkillMapBar({ locale, skillMap, disabled, onRefresh }: SkillMapB
               disabled={disabled}
               onClick={onRefresh}
               title={t.skillMapRefresh}
-              className="rounded-md p-1 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-200 disabled:opacity-40"
+              className="rounded-lg p-1 text-zinc-500 transition hover:bg-zinc-900 hover:text-zinc-200 disabled:opacity-40"
             >
               <RefreshCw className="h-3 w-3" />
             </button>

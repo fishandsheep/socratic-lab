@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type {
   AgentDescriptor,
+  AgentEffortOption,
   AgentId,
   AgentModelOption,
   AgentStatusState,
@@ -88,37 +89,111 @@ function stringifyCompact(value: unknown, maxLen = 1800): string | undefined {
   }
 }
 
+function parseModelOption(id: string, rawName?: string): AgentModelOption {
+  const name = rawName?.trim() || id;
+  if (id.includes('/')) {
+    const slashIdx = id.indexOf('/');
+    const providerId = id.slice(0, slashIdx).toLowerCase();
+    const fallbackModel = id.slice(slashIdx + 1);
+    const nameParts = name.split(/\s+\/\s+/);
+    if (nameParts.length >= 2) {
+      return {
+        id,
+        name,
+        providerId,
+        providerName: nameParts[0].trim(),
+        displayName: nameParts.slice(1).join(' / ').trim(),
+      };
+    }
+    return {
+      id,
+      name,
+      providerId,
+      providerName: providerId.toUpperCase(),
+      displayName: fallbackModel,
+    };
+  }
+
+  const lower = id.toLowerCase();
+  let providerId = 'default';
+  let providerName = 'Default';
+  if (lower.startsWith('claude')) {
+    providerId = 'anthropic';
+    providerName = 'Anthropic';
+  } else if (lower.startsWith('gemini') || name.toLowerCase().includes('gemini') || name.toLowerCase().includes('orchestrator')) {
+    providerId = 'google';
+    providerName = 'Google';
+  } else if (lower.startsWith('gpt') || lower.startsWith('o1') || lower.startsWith('o3') || lower.startsWith('o4')) {
+    providerId = 'openai';
+    providerName = 'OpenAI';
+  }
+
+  return {
+    id,
+    name,
+    providerId,
+    providerName,
+    displayName: name,
+  };
+}
+
 function extractModelsFromSession(res: AcpSessionResult): {
   models: AgentModelOption[];
   currentModelId?: string;
   usesConfigOption: boolean;
+  effortOptions: AgentEffortOption[];
+  currentEffort?: string;
+  effortConfigId?: string;
 } {
-  if (res.models?.availableModels && res.models.availableModels.length > 0) {
-    return {
-      models: res.models.availableModels.map((m) => ({
-        id: m.modelId,
-        name: m.name || m.modelId,
-      })),
-      currentModelId: res.models.currentModelId ?? res.models.availableModels[0]?.modelId,
-      usesConfigOption: false,
-    };
-  }
+  // Extract reasoning / thought_level config option if exposed by the agent
+  const effortOpt = res.configOptions?.find(
+    (opt) =>
+      opt.id === 'thought_level' ||
+      opt.category === 'thought_level' ||
+      opt.id === 'reasoning_effort' ||
+      opt.id === 'effort',
+  );
+  const effortOptions: AgentEffortOption[] = (effortOpt?.options ?? []).map((o) => ({
+    id: o.value,
+    name: o.name || o.value,
+  }));
+  const currentEffort = effortOpt?.currentValue ?? effortOptions[0]?.id;
+  const effortConfigId = effortOpt?.id;
 
+  // Prefer structured configOptions model list (separates base model from thought_level!)
   const modelOpt = res.configOptions?.find(
     (opt) => opt.id === 'model' || opt.category === 'model',
   );
   if (modelOpt?.options && modelOpt.options.length > 0) {
     return {
-      models: modelOpt.options.map((o) => ({
-        id: o.value,
-        name: o.name || o.value,
-      })),
+      models: modelOpt.options.map((o) => parseModelOption(o.value, o.name)),
       currentModelId: modelOpt.currentValue ?? modelOpt.options[0]?.value,
       usesConfigOption: true,
+      effortOptions,
+      currentEffort,
+      effortConfigId,
     };
   }
 
-  return { models: [], currentModelId: undefined, usesConfigOption: false };
+  if (res.models?.availableModels && res.models.availableModels.length > 0) {
+    return {
+      models: res.models.availableModels.map((m) => parseModelOption(m.modelId, m.name)),
+      currentModelId: res.models.currentModelId ?? res.models.availableModels[0]?.modelId,
+      usesConfigOption: false,
+      effortOptions,
+      currentEffort,
+      effortConfigId,
+    };
+  }
+
+  return {
+    models: [],
+    currentModelId: undefined,
+    usesConfigOption: false,
+    effortOptions,
+    currentEffort,
+    effortConfigId,
+  };
 }
 
 /**
@@ -130,10 +205,29 @@ export class AcpAgentAdapter implements AgentAdapter {
   private readonly cfg: AcpAdapterConfig;
   private client: StdioJsonRpcClient | null = null;
   private initPromise: Promise<void> | null = null;
-  private probePromise: Promise<{ models: AgentModelOption[]; defaultModelId?: string }> | null = null;
+  private probePromises = new Map<
+    string,
+    Promise<{
+      models: AgentModelOption[];
+      defaultModelId?: string;
+      effortOptions?: AgentEffortOption[];
+      defaultEffort?: string;
+    }>
+  >();
+  private modelEffortsCache = new Map<
+    string,
+    {
+      effortOptions: AgentEffortOption[];
+      defaultEffort?: string;
+      effortConfigId?: string;
+    }
+  >();
   private initResult: AcpInitializeResult | null = null;
   private cachedModels: AgentModelOption[] = [];
   private defaultModelId: string | undefined;
+  private cachedEfforts: AgentEffortOption[] = [];
+  private defaultEffort: string | undefined;
+  private effortConfigId: string | undefined;
   private usesConfigOptionForModel = false;
   private status: AgentStatusState = 'available';
   private activeTurns = new Map<string, ActiveTurnContext>();
@@ -163,6 +257,8 @@ export class AcpAgentAdapter implements AgentAdapter {
       version: this.initResult?.agentInfo?.version,
       models: this.cachedModels,
       defaultModelId: this.defaultModelId,
+      effortOptions: this.cachedEfforts,
+      defaultEffort: this.defaultEffort,
       notes: this.cfg.notes,
     };
   }
@@ -394,15 +490,45 @@ export class AcpAgentAdapter implements AgentAdapter {
 
   async probeModels(
     cwd: string,
-  ): Promise<{ models: AgentModelOption[]; defaultModelId?: string }> {
-    if (this.cachedModels.length > 0) {
-      return { models: this.cachedModels, defaultModelId: this.defaultModelId };
-    }
-    if (this.probePromise) {
-      return this.probePromise;
+    modelId?: string | null,
+  ): Promise<{
+    models: AgentModelOption[];
+    defaultModelId?: string;
+    effortOptions?: AgentEffortOption[];
+    defaultEffort?: string;
+  }> {
+    const requestedModel = modelId?.trim() || null;
+
+    if (!requestedModel && this.cachedModels.length > 0) {
+      return {
+        models: this.cachedModels,
+        defaultModelId: this.defaultModelId,
+        effortOptions: this.cachedEfforts,
+        defaultEffort: this.defaultEffort,
+      };
     }
 
-    this.probePromise = (async () => {
+    if (
+      requestedModel &&
+      this.cachedModels.length > 0 &&
+      this.modelEffortsCache.has(requestedModel)
+    ) {
+      const cached = this.modelEffortsCache.get(requestedModel)!;
+      return {
+        models: this.cachedModels,
+        defaultModelId: this.defaultModelId,
+        effortOptions: cached.effortOptions,
+        defaultEffort: cached.defaultEffort,
+      };
+    }
+
+    const inflightKey = requestedModel ?? '__default__';
+    const existing = this.probePromises.get(inflightKey);
+    if (existing) {
+      return existing;
+    }
+
+    const promise = (async () => {
       const client = await this.ensureConnected(cwd);
       let probeSessionId: string | undefined;
       try {
@@ -412,15 +538,61 @@ export class AcpAgentAdapter implements AgentAdapter {
           20000,
         );
         probeSessionId = res?.sessionId;
-        const extracted = extractModelsFromSession(res);
+        let extracted = extractModelsFromSession(res);
         if (extracted.models.length > 0) {
           this.cachedModels = extracted.models;
           this.defaultModelId = extracted.currentModelId;
           this.usesConfigOptionForModel = extracted.usesConfigOption;
         }
+        if (extracted.currentModelId) {
+          this.modelEffortsCache.set(extracted.currentModelId, {
+            effortOptions: extracted.effortOptions,
+            defaultEffort: extracted.currentEffort,
+            effortConfigId: extracted.effortConfigId,
+          });
+        }
+
+        // OpenCode exposes per-model `effort` configOptions ONLY after switching to that model!
+        if (
+          requestedModel &&
+          probeSessionId &&
+          requestedModel !== extracted.currentModelId
+        ) {
+          const updated = await this.applyModel(client, probeSessionId, requestedModel);
+          if (updated) {
+            extracted = extractModelsFromSession({
+              sessionId: probeSessionId,
+              configOptions: updated.configOptions,
+              models: updated.models,
+            });
+          } else {
+            extracted = {
+              ...extracted,
+              effortOptions: [],
+              currentEffort: undefined,
+            };
+          }
+          this.modelEffortsCache.set(requestedModel, {
+            effortOptions: extracted.effortOptions,
+            defaultEffort: extracted.currentEffort,
+            effortConfigId: extracted.effortConfigId,
+          });
+        }
+
+        if (extracted.effortOptions.length > 0) {
+          this.cachedEfforts = extracted.effortOptions;
+          this.defaultEffort = extracted.currentEffort;
+          this.effortConfigId = extracted.effortConfigId;
+        } else if (requestedModel) {
+          this.cachedEfforts = [];
+          this.defaultEffort = undefined;
+        }
+
         return {
           models: this.cachedModels,
           defaultModelId: this.defaultModelId,
+          effortOptions: extracted.effortOptions,
+          defaultEffort: extracted.currentEffort,
         };
       } finally {
         if (probeSessionId && client.isAlive) {
@@ -428,16 +600,18 @@ export class AcpAgentAdapter implements AgentAdapter {
             .request('session/close', { sessionId: probeSessionId }, 3000)
             .catch(() => {});
         }
-        this.probePromise = null;
+        this.probePromises.delete(inflightKey);
       }
     })();
 
-    return this.probePromise;
+    this.probePromises.set(inflightKey, promise);
+    return promise;
   }
 
   async startSession(opts: {
     cwd: string;
     modelId?: string | null;
+    reasoningEffort?: string | null;
     resumeRemoteSessionId?: string | null;
   }): Promise<StartAgentSessionResult> {
     const client = await this.ensureConnected(opts.cwd);
@@ -447,10 +621,15 @@ export class AcpAgentAdapter implements AgentAdapter {
       if (opts.modelId) {
         await this.applyModel(client, opts.resumeRemoteSessionId, opts.modelId);
       }
+      if (opts.reasoningEffort) {
+        await this.applyEffort(client, opts.resumeRemoteSessionId, opts.reasoningEffort);
+      }
       return {
         remoteSessionId: opts.resumeRemoteSessionId,
         models: this.cachedModels,
         currentModelId: opts.modelId ?? this.defaultModelId,
+        effortOptions: this.cachedEfforts,
+        currentEffort: opts.reasoningEffort ?? this.defaultEffort,
         resumed: true,
       };
     }
@@ -478,13 +657,23 @@ export class AcpAgentAdapter implements AgentAdapter {
           this.defaultModelId = extracted.currentModelId;
           this.usesConfigOptionForModel = extracted.usesConfigOption;
         }
+        if (extracted.effortOptions.length > 0) {
+          this.cachedEfforts = extracted.effortOptions;
+          this.defaultEffort = extracted.currentEffort;
+          this.effortConfigId = extracted.effortConfigId;
+        }
         if (opts.modelId) {
           await this.applyModel(client, sid, opts.modelId);
+        }
+        if (opts.reasoningEffort) {
+          await this.applyEffort(client, sid, opts.reasoningEffort);
         }
         return {
           remoteSessionId: sid,
           models: this.cachedModels,
           currentModelId: opts.modelId ?? extracted.currentModelId,
+          effortOptions: this.cachedEfforts,
+          currentEffort: opts.reasoningEffort ?? extracted.currentEffort,
           resumed: true,
         };
       } catch {
@@ -507,41 +696,99 @@ export class AcpAgentAdapter implements AgentAdapter {
       this.defaultModelId = extracted.currentModelId;
       this.usesConfigOptionForModel = extracted.usesConfigOption;
     }
+    if (extracted.effortOptions.length > 0) {
+      this.cachedEfforts = extracted.effortOptions;
+      this.defaultEffort = extracted.currentEffort;
+      this.effortConfigId = extracted.effortConfigId;
+    }
     this.knownSessions.add(res.sessionId);
 
     if (opts.modelId && opts.modelId !== extracted.currentModelId) {
-      await this.applyModel(client, res.sessionId, opts.modelId);
+      const updated = await this.applyModel(client, res.sessionId, opts.modelId);
+      if (updated?.configOptions) {
+        const nextExtracted = extractModelsFromSession({
+          sessionId: res.sessionId,
+          configOptions: updated.configOptions,
+          models: updated.models,
+        });
+        this.cachedEfforts = nextExtracted.effortOptions;
+        this.defaultEffort = nextExtracted.currentEffort;
+        this.effortConfigId = nextExtracted.effortConfigId;
+        this.modelEffortsCache.set(opts.modelId, {
+          effortOptions: nextExtracted.effortOptions,
+          defaultEffort: nextExtracted.currentEffort,
+          effortConfigId: nextExtracted.effortConfigId,
+        });
+      }
+    }
+    if (opts.reasoningEffort && opts.reasoningEffort !== this.defaultEffort) {
+      await this.applyEffort(client, res.sessionId, opts.reasoningEffort);
     }
 
     return {
       remoteSessionId: res.sessionId,
       models: this.cachedModels,
       currentModelId: opts.modelId ?? extracted.currentModelId,
+      effortOptions: this.cachedEfforts,
+      currentEffort: opts.reasoningEffort ?? this.defaultEffort,
       resumed: false,
     };
+  }
+
+  private async applyEffort(
+    client: StdioJsonRpcClient,
+    sessionId: string,
+    effort: string,
+  ): Promise<void> {
+    if (!this.effortConfigId) return;
+    try {
+      await client.request(
+        'session/set_config_option',
+        { sessionId, configId: this.effortConfigId, value: effort },
+        8000,
+      );
+    } catch {
+      // Non-fatal
+    }
   }
 
   private async applyModel(
     client: StdioJsonRpcClient,
     sessionId: string,
     modelId: string,
-  ): Promise<void> {
+  ): Promise<Partial<AcpSessionResult> | null> {
     try {
       if (this.usesConfigOptionForModel) {
-        await client.request(
+        const res = await client.request<Partial<AcpSessionResult>>(
           'session/set_config_option',
           { sessionId, configId: 'model', value: modelId },
           8000,
         );
-      } else {
-        await client.request(
-          'session/set_model',
-          { sessionId, modelId },
-          8000,
-        );
+        if (res?.configOptions) {
+          const extracted = extractModelsFromSession({
+            sessionId,
+            configOptions: res.configOptions,
+          });
+          this.cachedEfforts = extracted.effortOptions;
+          this.defaultEffort = extracted.currentEffort;
+          this.effortConfigId = extracted.effortConfigId;
+          this.modelEffortsCache.set(modelId, {
+            effortOptions: extracted.effortOptions,
+            defaultEffort: extracted.currentEffort,
+            effortConfigId: extracted.effortConfigId,
+          });
+        }
+        return res ?? null;
       }
+      await client.request(
+        'session/set_model',
+        { sessionId, modelId },
+        8000,
+      );
+      return null;
     } catch {
       // Non-fatal: some ACP builds ignore model override or use configOption
+      return null;
     }
   }
 
@@ -549,6 +796,9 @@ export class AcpAgentAdapter implements AgentAdapter {
     const client = await this.ensureConnected(process.cwd());
     if (opts.modelId) {
       await this.applyModel(client, opts.remoteSessionId, opts.modelId);
+    }
+    if (opts.reasoningEffort) {
+      await this.applyEffort(client, opts.remoteSessionId, opts.reasoningEffort);
     }
 
     this.activeTurns.set(opts.remoteSessionId, {

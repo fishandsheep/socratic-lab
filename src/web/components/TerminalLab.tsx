@@ -11,12 +11,12 @@ import { FitAddon } from '@xterm/addon-fit';
 import {
   AlertTriangle,
   Check,
+  ChevronDown,
   Cpu,
   DatabaseBackup,
   Eraser,
   FolderSync,
   Loader2,
-  PackagePlus,
   Play,
   RotateCcw,
   SendToBack,
@@ -32,17 +32,19 @@ import {
 } from 'unkernel/web';
 import type {
   LabEnvironmentState,
-  LabPresetId,
+  LabSetupPlan,
+  LabSetupResult,
   Locale,
 } from '../../shared/types.js';
 import { api } from '../api.js';
-import { LAB_PRESETS, MESSAGES } from '../i18n.js';
+import { MESSAGES } from '../i18n.js';
 
 export type LabDistroChoice = 'alpine' | 'base';
 
 export interface TerminalLabHandle {
   runCommand: (command: string) => Promise<void>;
-  installPreset: (presetId: LabPresetId) => Promise<boolean>;
+  provisionPlan: (plan: LabSetupPlan) => Promise<LabSetupResult>;
+  resetDisk: () => Promise<void>;
   getRecentOutput: () => string;
   getEnvironment: () => LabEnvironmentState;
   focus: () => void;
@@ -68,7 +70,23 @@ type BootState =
   | 'error';
 
 const DATA_DISK_NAME = 'socratic-lab-data';
-const PROBE_TOOLS = ['git', 'python3', 'gcc', 'make', 'jq', 'curl', 'bash', 'tree'];
+const PROBE_TOOLS = [
+  'git',
+  'python3',
+  'gcc',
+  'make',
+  'sqlite3',
+  'jq',
+  'curl',
+  'dig',
+  'nc',
+  'ss',
+  'openssl',
+  'gawk',
+  'bash',
+  'tree',
+];
+const SAFE_PKG_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,48}$/;
 
 const ANSI_REGEX =
   // eslint-disable-next-line no-control-regex
@@ -106,13 +124,15 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
     const outputLinesRef = useRef<string[]>([]);
     const partialLineRef = useRef('');
     const bootingPromiseRef = useRef<Promise<KernelHandle | null> | null>(null);
+    const provisioningQueueRef = useRef<Promise<LabSetupResult>>(
+      Promise.resolve({ ok: true, plan: { packages: [] } }),
+    );
     const localeRef = useRef(locale);
     const onGuestAskTutorRef = useRef(onGuestAskTutor);
     const envRef = useRef<LabEnvironmentState>({
       distro: 'alpine',
       ready: false,
       installedTools: [],
-      activePresets: [],
       apkMirrorReady: false,
     });
 
@@ -125,8 +145,27 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
     const [supportReport, setSupportReport] = useState<SupportReport | null>(null);
     const [errorDetail, setErrorDetail] = useState<string | null>(null);
     const [installedTools, setInstalledTools] = useState<string[]>([]);
-    const [installingPreset, setInstallingPreset] = useState<LabPresetId | null>(null);
-    const [apkMirrorReady, setApkMirrorReady] = useState(false);
+    const [isProvisioning, setIsProvisioning] = useState(false);
+    const [distroMenuOpen, setDistroMenuOpen] = useState(false);
+    const distroMenuRef = useRef<HTMLDivElement | null>(null);
+
+    useEffect(() => {
+      if (!distroMenuOpen) return;
+      const onDown = (e: MouseEvent) => {
+        if (distroMenuRef.current && !distroMenuRef.current.contains(e.target as Node)) {
+          setDistroMenuOpen(false);
+        }
+      };
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') setDistroMenuOpen(false);
+      };
+      document.addEventListener('mousedown', onDown);
+      window.addEventListener('keydown', onKey);
+      return () => {
+        document.removeEventListener('mousedown', onDown);
+        window.removeEventListener('keydown', onKey);
+      };
+    }, [distroMenuOpen]);
 
     const publishEnv = useCallback(
       (patch: Partial<LabEnvironmentState>) => {
@@ -134,10 +173,6 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
           ...envRef.current,
           ...patch,
         };
-        const activePresets = LAB_PRESETS.filter((p) =>
-          next.installedTools.includes(p.probeBin),
-        ).map((p) => p.id);
-        next.activePresets = activePresets;
         envRef.current = next;
         onEnvironmentChange?.(next);
       },
@@ -189,77 +224,6 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
       [publishEnv],
     );
 
-    const installPresetOnVm = useCallback(
-      async (vm: KernelHandle, presetId: LabPresetId, quiet = false): Promise<boolean> => {
-        const preset = LAB_PRESETS.find((p) => p.id === presetId);
-        if (!preset) return false;
-
-        setInstallingPreset(presetId);
-        const label = preset.label[localeRef.current];
-        setStatusNote(
-          localeRef.current === 'zh'
-            ? `正在安装 ${label} (${preset.packages.join(', ')})...`
-            : `Installing ${label} (${preset.packages.join(', ')})...`,
-        );
-        if (!quiet) {
-          termRef.current?.writeln(
-            `\r\n\x1b[36m[Practice Lab] ${
-              localeRef.current === 'zh' ? '正在安装' : 'Installing'
-            } ${label}: apk add ${preset.packages.join(' ')}...\x1b[0m`,
-          );
-        }
-
-        try {
-          const repoSetup =
-            'printf "http://dl-cdn.alpinelinux.org/alpine/v3.24/main\\nhttp://dl-cdn.alpinelinux.org/alpine/v3.24/community\\n" | sudo tee /etc/apk/repositories >/dev/null';
-          const parts = [
-            repoSetup,
-            `sudo apk add --no-cache ${preset.packages.join(' ')}`,
-          ];
-          if (preset.initScript) {
-            parts.push(preset.initScript);
-          }
-
-          const res = await vm.exec('sh', ['-c', parts.join(' && ')], {
-            timeout: 120000,
-          });
-
-          if (res.exitCode !== 0) {
-            const detail = (res.stderr || res.stdout || `exit ${res.exitCode}`).trim();
-            termRef.current?.writeln(`\x1b[31m[Practice Lab] apk failed: ${detail}\x1b[0m`);
-            setStatusNote(
-              localeRef.current === 'zh'
-                ? `${label} 安装失败`
-                : `Failed to install ${label}`,
-            );
-            return false;
-          }
-
-          await vm.sync().catch(() => {});
-          await probeInstalledTools(vm);
-
-          termRef.current?.writeln(
-            `\x1b[32m[Practice Lab] ${label} ${
-              localeRef.current === 'zh' ? '已就绪！（已持久化保存）' : 'ready! (persisted)'
-            }\x1b[0m`,
-          );
-          setStatusNote(
-            localeRef.current === 'zh'
-              ? `Alpine Linux 运行中 · ${label} 已就绪`
-              : `Alpine Linux live · ${label} ready`,
-          );
-          return true;
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          termRef.current?.writeln(`\x1b[31m[Practice Lab] ${msg}\x1b[0m`);
-          return false;
-        } finally {
-          setInstallingPreset(null);
-        }
-      },
-      [probeInstalledTools],
-    );
-
     // Initialize xterm.js once
     useEffect(() => {
       const el = containerRef.current;
@@ -296,7 +260,7 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
 
       term.writeln('\x1b[33mSocratic Lab · Unkernel Practice Lab\x1b[0m');
       term.writeln(
-        '\x1b[90mLinux 7.x WebAssembly Kernel · Alpine + Local APK Mirror + `tutor` command\x1b[0m',
+        '\x1b[90mLinux 7.x WebAssembly Kernel · AI Auto-Provisioned Alpine + `tutor` command\x1b[0m',
       );
       term.writeln('');
 
@@ -312,10 +276,13 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
       fitRef.current = fit;
 
       const observer = new ResizeObserver(() => {
+        if (!termRef.current || !el.isConnected || el.clientWidth === 0 || el.clientHeight === 0) {
+          return;
+        }
         try {
           fit.fit();
         } catch {
-          // Ignore fit errors when hidden
+          // Ignore fit errors when hidden or disposed
         }
       });
       observer.observe(el);
@@ -374,7 +341,6 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
         const promise = (async (): Promise<KernelHandle | null> => {
           setErrorDetail(null);
           setInstalledTools([]);
-          setApkMirrorReady(false);
           publishEnv({
             distro: chosenDistro,
             ready: false,
@@ -413,13 +379,6 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
                 ? '正在本地准备 Alpine Linux 镜像 (~4 MB，仅首次下载)...'
                 : 'Preparing Alpine Linux image on local host (~4 MB, cached once)...',
             );
-            term?.writeln(
-              `\x1b[90m${
-                localeRef.current === 'zh'
-                  ? '正在本地缓存 Alpine Linux 镜像...'
-                  : 'Preparing Alpine Linux image locally...'
-              }\x1b[0m`,
-            );
             try {
               const prep = await api.prepareLabDistro('alpine');
               distroUrl = prep.url;
@@ -444,7 +403,6 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
                 : 'Booting Base Linux kernel...',
           );
 
-          // Local caching Alpine APK mirror through our Hono server (works on localhost AND HTTPS tunnels!)
           const net =
             activeDistro === 'alpine'
               ? fetchRoutes(undefined, {
@@ -458,7 +416,6 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
                 })
               : undefined;
 
-          // Guest `tutor` command so learners can ask the Tutor straight from the Linux shell!
           const guestCommands = {
             tutor: async (ctx: {
               args: readonly string[];
@@ -486,7 +443,7 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
             distro: distroUrl,
             net,
             commands: guestCommands,
-            memoryMiB: 256,
+            memoryMiB: 512,
             onProgress: (p: { stage: string }) => {
               if (p.stage === 'download') {
                 setStatusNote(
@@ -526,7 +483,6 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
                   ],
                 });
               } catch {
-                // Fall back to ephemeral RAM overlay if IndexedDB disk is locked by another tab
                 vm = await createKernel(baseOpts);
               }
             } else {
@@ -585,22 +541,15 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
           });
 
           if (activeDistro === 'alpine') {
-            setBootState('provisioning');
-            setStatusNote(
-              localeRef.current === 'zh'
-                ? '正在配置本地 apk 镜像与基础学习工具...'
-                : 'Configuring local apk mirror & checking starter tools...',
-            );
-
-            // Point apk to our local caching HTTP mirror route
+            let mirrorOk = false;
             try {
               await vm.exec('sh', [
                 '-c',
                 'printf "http://dl-cdn.alpinelinux.org/alpine/v3.24/main\\nhttp://dl-cdn.alpinelinux.org/alpine/v3.24/community\\n" | sudo tee /etc/apk/repositories >/dev/null',
               ]);
-              setApkMirrorReady(true);
+              mirrorOk = true;
             } catch {
-              setApkMirrorReady(false);
+              mirrorOk = false;
             }
 
             const existingTools = await probeInstalledTools(vm);
@@ -608,25 +557,16 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
               distro: 'alpine',
               ready: true,
               installedTools: existingTools,
-              apkMirrorReady: true,
+              apkMirrorReady: mirrorOk,
             });
             setBootState('ready');
-
-            // Auto-provision Git starter toolkit on first boot if not already persisted!
-            if (!existingTools.includes('git')) {
-              setStatusNote(
-                localeRef.current === 'zh'
-                  ? '首次初始化：正在自动安装 Git 工具套件（安装后将持久化保存）...'
-                  : 'First-time setup: installing Git toolkit (persisted for future sessions)...',
-              );
-              void installPresetOnVm(vm, 'git', false);
-            } else {
-              setStatusNote(
-                localeRef.current === 'zh'
-                  ? `Alpine Linux 运行中 · 已就绪: ${existingTools.join(', ')}`
-                  : `Alpine Linux live · Ready: ${existingTools.join(', ')}`,
-              );
-            }
+            setStatusNote(
+              existingTools.length > 0
+                ? localeRef.current === 'zh'
+                  ? `Alpine 就绪 · 已装: ${existingTools.slice(0, 6).join(', ')}`
+                  : `Alpine live · Installed: ${existingTools.slice(0, 6).join(', ')}`
+                : MESSAGES[localeRef.current].labAutoProvisionReady,
+            );
           } else {
             const tools = await probeInstalledTools(vm);
             publishEnv({
@@ -654,7 +594,6 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
       [
         appendCapturedBytes,
         getRecentOutput,
-        installPresetOnVm,
         onOutputLineCountChange,
         probeInstalledTools,
         publishEnv,
@@ -662,7 +601,7 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
       ],
     );
 
-    // Auto-boot Alpine Linux on mount
+    // Auto-boot Alpine Linux on mount (fast boot; no forced package install until AI asks)
     useEffect(() => {
       const timer = setTimeout(() => {
         void bootKernel('alpine');
@@ -671,26 +610,168 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    const handleInstallPreset = useCallback(
-      async (presetId: LabPresetId): Promise<boolean> => {
-        if (distro !== 'alpine') {
-          setDistro('alpine');
-          const vm = await bootKernel('alpine');
-          if (!vm) return false;
-          return installPresetOnVm(vm, presetId);
-        }
-        let vm = kernelRef.current;
-        if (!vm) {
-          vm = await bootKernel('alpine');
-          if (!vm) return false;
-        }
-        if (envRef.current.activePresets.includes(presetId)) {
-          return true;
-        }
-        return installPresetOnVm(vm, presetId);
+    // AI-driven Unkernel auto-provisioning with detailed error capture for AI auto-diagnosis
+    const provisionPlan = useCallback(
+      (plan: LabSetupPlan): Promise<LabSetupResult> => {
+        const run = async (): Promise<LabSetupResult> => {
+          const validPkgs = (plan.packages ?? [])
+            .map((p) => p.trim())
+            .filter((p) => SAFE_PKG_REGEX.test(p))
+            .slice(0, 12);
+          const validCmds = (plan.commands ?? [])
+            .map((c) => c.trim())
+            .filter(Boolean)
+            .slice(0, 8);
+
+          if (validPkgs.length === 0 && validCmds.length === 0) {
+            return { ok: true, plan };
+          }
+
+          let vm = kernelRef.current;
+          if (distro !== 'alpine' && validPkgs.length > 0) {
+            setDistro('alpine');
+            vm = await bootKernel('alpine');
+          } else if (!vm) {
+            vm = await bootKernel(distro);
+          }
+          if (!vm) {
+            return {
+              ok: false,
+              plan,
+              error: 'Unkernel Linux VM is not available or failed to boot in this browser.',
+            };
+          }
+
+          setIsProvisioning(true);
+          const summary =
+            plan.note ||
+            (validPkgs.length > 0 ? validPkgs.join(', ') : validCmds[0].slice(0, 36));
+          setStatusNote(
+            localeRef.current === 'zh'
+              ? `AI 自动配置环境: ${summary}...`
+              : `AI provisioning: ${summary}...`,
+          );
+          termRef.current?.writeln(
+            `\r\n\x1b[36m[AI Auto-Setup] ${summary}${
+              validPkgs.length > 0 ? ` (${validPkgs.join(' ')})` : ''
+            }\x1b[0m`,
+          );
+
+          try {
+            const parts: string[] = [];
+            if (validPkgs.length > 0) {
+              parts.push(
+                'printf "http://dl-cdn.alpinelinux.org/alpine/v3.24/main\\nhttp://dl-cdn.alpinelinux.org/alpine/v3.24/community\\n" | sudo tee /etc/apk/repositories >/dev/null',
+              );
+              parts.push(`sudo apk add --no-cache ${validPkgs.join(' ')}`);
+            }
+            for (const cmd of validCmds) {
+              parts.push(cmd);
+            }
+
+            const res = await vm.exec('sh', ['-c', parts.join(' && ')], {
+              timeout: 240000,
+            });
+
+            if (res.exitCode !== 0) {
+              const stderr = (res.stderr || '').trim().slice(-2400);
+              const stdout = (res.stdout || '').trim().slice(-1200);
+              const detail = stderr || stdout || `exit ${res.exitCode}`;
+              let diskFree: string | undefined;
+              try {
+                const df = await vm.exec('sh', ['-c', 'df -h / /home 2>/dev/null || df -h'], {
+                  timeout: 5000,
+                });
+                diskFree = df.stdout.trim();
+              } catch {
+                // ignore
+              }
+              termRef.current?.writeln(`\x1b[31m[AI Auto-Setup] failed: ${detail}\x1b[0m`);
+              setStatusNote(
+                localeRef.current === 'zh'
+                  ? `环境配置失败 (exit ${res.exitCode}) · 正在交由 AI 分析`
+                  : `Auto-setup failed (exit ${res.exitCode}) · Diagnosing with AI`,
+              );
+              return {
+                ok: false,
+                plan,
+                exitCode: res.exitCode ?? undefined,
+                stdout,
+                stderr,
+                error: detail,
+                diskFree,
+              };
+            }
+
+            await vm.sync().catch(() => {});
+            const found = await probeInstalledTools(vm);
+
+            termRef.current?.writeln(
+              `\x1b[32m[AI Auto-Setup] ${
+                localeRef.current === 'zh'
+                  ? '依赖与练习环境已就绪！（已持久化保存）'
+                  : 'Environment ready! (persisted)'
+              }\x1b[0m`,
+            );
+            setStatusNote(
+              found.length > 0
+                ? localeRef.current === 'zh'
+                  ? `Alpine 就绪 · 已装: ${found.slice(0, 6).join(', ')}`
+                  : `Alpine live · Installed: ${found.slice(0, 6).join(', ')}`
+                : MESSAGES[localeRef.current].labAutoProvisionReady,
+            );
+            return { ok: true, plan, exitCode: 0 };
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            let diskFree: string | undefined;
+            try {
+              const df = await vm.exec('sh', ['-c', 'df -h / /home 2>/dev/null || df -h'], {
+                timeout: 5000,
+              });
+              diskFree = df.stdout.trim();
+            } catch {
+              // ignore
+            }
+            termRef.current?.writeln(`\x1b[31m[AI Auto-Setup] ${msg}\x1b[0m`);
+            setStatusNote(
+              localeRef.current === 'zh'
+                ? `环境配置异常 · 正在交由 AI 分析`
+                : `Auto-setup error · Diagnosing with AI`,
+            );
+            return {
+              ok: false,
+              plan,
+              error: msg,
+              diskFree,
+            };
+          } finally {
+            setIsProvisioning(false);
+          }
+        };
+
+        const queued = provisioningQueueRef.current.then(run, run);
+        provisioningQueueRef.current = queued;
+        return queued;
       },
-      [bootKernel, distro, installPresetOnVm],
+      [bootKernel, distro, probeInstalledTools],
     );
+
+    const handleResetDisk = useCallback(async () => {
+      await stopKernel();
+      try {
+        await resetDataDisk({ name: DATA_DISK_NAME, backend: 'idb' });
+      } catch {
+        // ignore if disk wasn't created yet
+      }
+      termRef.current?.writeln(
+        `\r\n\x1b[33m[Practice Lab] ${
+          localeRef.current === 'zh'
+            ? '持久化磁盘已清空，正在重新启动...'
+            : 'Persistent disk cleared, rebooting...'
+        }\x1b[0m`,
+      );
+      void bootKernel(distro);
+    }, [bootKernel, distro, stopKernel]);
 
     useImperativeHandle(
       ref,
@@ -707,14 +788,15 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
           vm.write(`${normalized}\n`);
           termRef.current?.focus();
         },
-        installPreset: handleInstallPreset,
+        provisionPlan,
+        resetDisk: handleResetDisk,
         getRecentOutput,
         getEnvironment: () => envRef.current,
         focus() {
           termRef.current?.focus();
         },
       }),
-      [bootKernel, distro, getRecentOutput, handleInstallPreset],
+      [bootKernel, distro, getRecentOutput, handleResetDisk, provisionPlan],
     );
 
     function handleClear() {
@@ -722,21 +804,6 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
       outputLinesRef.current = [];
       partialLineRef.current = '';
       onOutputLineCountChange?.(0);
-    }
-
-    async function handleResetDisk() {
-      await stopKernel();
-      try {
-        await resetDataDisk({ name: DATA_DISK_NAME, backend: 'idb' });
-      } catch {
-        // ignore if disk wasn't created yet
-      }
-      termRef.current?.writeln(
-        `\r\n\x1b[33m[Practice Lab] ${
-          locale === 'zh' ? '持久化磁盘已清空，正在重新启动...' : 'Persistent disk cleared, rebooting...'
-        }\x1b[0m`,
-      );
-      void bootKernel(distro);
     }
 
     function handleFreshSandbox() {
@@ -752,13 +819,13 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
     }
 
     const statusDotColor =
-      bootState === 'ready' && !installingPreset
+      bootState === 'ready' && !isProvisioning
         ? 'bg-emerald-400'
         : bootState === 'booting' ||
             bootState === 'downloading' ||
             bootState === 'checking' ||
             bootState === 'provisioning' ||
-            Boolean(installingPreset)
+            isProvisioning
           ? 'bg-amber-400 animate-pulse'
           : bootState === 'error' || bootState === 'unsupported'
             ? 'bg-red-400'
@@ -766,144 +833,164 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
 
     return (
       <section className="flex h-full w-full flex-col bg-[#0b0b0e]">
-        {/* Lab Header */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/90 bg-zinc-950 px-3 py-2.5">
-          <div className="flex items-center gap-2">
-            <TerminalSquare className="h-4 w-4 text-emerald-400" />
-            <span className="text-xs font-semibold text-zinc-100">{t.labTitle}</span>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[10px] text-zinc-300">
-              <span className={`h-1.5 w-1.5 rounded-full ${statusDotColor}`} />
-              {installingPreset || bootState === 'provisioning'
-                ? t.labProvisioning
-                : bootState === 'ready'
-                  ? t.labLive
-                  : bootState === 'booting' || bootState === 'downloading' || bootState === 'checking'
-                    ? t.labBooting
-                    : bootState === 'unsupported'
-                      ? t.labUnsupported
-                      : bootState === 'error'
-                        ? t.labError
-                        : t.labStopped}
+        {/* Aligned h-12 Single-Row Lab Header */}
+        <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-zinc-800/70 bg-zinc-950/95 px-3.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <TerminalSquare className="h-4 w-4 shrink-0 text-emerald-400/90" />
+            <span className="truncate text-[13px] font-semibold tracking-tight text-zinc-100">
+              {t.labTitle}
             </span>
+            <span
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-zinc-800/80 bg-zinc-900/70 px-2 py-0.5 text-[10px] text-zinc-400"
+              title={statusNote}
+            >
+              {isProvisioning ? (
+                <Loader2 className="h-2.5 w-2.5 animate-spin text-amber-400" />
+              ) : (
+                <span className={`h-1.5 w-1.5 rounded-full ${statusDotColor}`} />
+              )}
+              <span className="hidden xl:inline">
+                {isProvisioning || bootState === 'provisioning'
+                  ? t.labProvisioning
+                  : bootState === 'ready'
+                    ? t.labLive
+                    : bootState === 'booting' ||
+                        bootState === 'downloading' ||
+                        bootState === 'checking'
+                      ? t.labBooting
+                      : bootState === 'unsupported'
+                        ? t.labUnsupported
+                        : bootState === 'error'
+                          ? t.labError
+                          : t.labStopped}
+              </span>
+            </span>
+
+            {/* Custom Sleek Distro Popover Pill (no native <select>) */}
+            <div ref={distroMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setDistroMenuOpen((v) => !v)}
+                aria-expanded={distroMenuOpen}
+                aria-label="Linux distro"
+                className="inline-flex h-7 items-center gap-1 rounded-lg border border-zinc-800/80 bg-zinc-900/70 px-2 text-[11px] font-medium text-zinc-300 transition hover:border-zinc-700 hover:text-zinc-100"
+              >
+                <span>{distro === 'alpine' ? 'Alpine' : 'Base'}</span>
+                <ChevronDown
+                  className={`h-3 w-3 text-zinc-500 transition-transform ${
+                    distroMenuOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+              {distroMenuOpen && (
+                <div className="absolute top-full left-0 z-40 mt-1.5 w-56 rounded-xl border border-zinc-800 bg-zinc-950/98 p-1.5 shadow-2xl backdrop-blur-md">
+                  {(
+                    [
+                      { id: 'alpine' as const, name: 'Alpine Linux', desc: t.distroAlpine },
+                      { id: 'base' as const, name: 'Base Linux', desc: t.distroBase },
+                    ] as const
+                  ).map((item) => {
+                    const active = distro === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setDistroMenuOpen(false);
+                          if (item.id !== distro) handleDistroChange(item.id);
+                        }}
+                        className={`flex w-full items-start justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition ${
+                          active
+                            ? 'bg-emerald-500/12 text-emerald-100'
+                            : 'text-zinc-300 hover:bg-zinc-900'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium">{item.name}</div>
+                          <div className="mt-0.5 text-[10px] text-zinc-500">{item.desc}</div>
+                        </div>
+                        {active && <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <select
-              value={distro}
-              onChange={(e) => handleDistroChange(e.target.value as LabDistroChoice)}
-              className="max-w-[165px] truncate rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-200 outline-none focus:border-zinc-600"
-              aria-label="Linux distro"
-            >
-              <option value="alpine">{t.distroAlpine}</option>
-              <option value="base">{t.distroBase}</option>
-            </select>
-
+          {/* Quiet Ghost Icon Group + Subtle Send to Tutor Pill */}
+          <div className="flex shrink-0 items-center gap-0.5">
             <button
               type="button"
               onClick={() => void bootKernel(distro)}
-              className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-300 transition hover:bg-zinc-800 hover:text-zinc-100"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-zinc-500 transition hover:bg-zinc-900 hover:text-zinc-200"
               title={bootState === 'ready' ? t.reboot : t.boot}
             >
               {bootState === 'ready' ? (
-                <RotateCcw className="h-3 w-3" />
+                <RotateCcw className="h-3.5 w-3.5" />
               ) : (
-                <Play className="h-3 w-3 text-emerald-400" />
+                <Play className="h-3.5 w-3.5 text-emerald-400" />
               )}
-              <span className="hidden sm:inline">
-                {bootState === 'ready' ? t.reboot : t.boot}
-              </span>
+            </button>
+
+            <button
+              type="button"
+              disabled={bootState !== 'ready'}
+              onClick={handleFreshSandbox}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-zinc-500 transition hover:bg-zinc-900 hover:text-zinc-200 disabled:opacity-40"
+              title={t.freshSandboxTitle}
+            >
+              <FolderSync className="h-3.5 w-3.5" />
             </button>
 
             {distro === 'alpine' && (
               <button
                 type="button"
                 onClick={() => void handleResetDisk()}
-                className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-200"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-zinc-500 transition hover:bg-zinc-900 hover:text-zinc-200"
                 title={t.resetDiskTitle}
               >
-                <DatabaseBackup className="h-3 w-3" />
+                <DatabaseBackup className="h-3.5 w-3.5" />
               </button>
             )}
 
             <button
               type="button"
               onClick={handleClear}
-              className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-200"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-zinc-500 transition hover:bg-zinc-900 hover:text-zinc-200"
               title={t.clear}
             >
-              <Eraser className="h-3 w-3" />
+              <Eraser className="h-3.5 w-3.5" />
             </button>
+
+            <div className="mx-1 h-4 w-px bg-zinc-800/80" />
 
             <button
               type="button"
               onClick={() => onShareOutput(getRecentOutput())}
-              className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-300 transition hover:bg-amber-500/20"
+              className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900/90 px-2.5 text-[11px] font-medium text-zinc-200 transition hover:border-zinc-700 hover:bg-zinc-800"
               title={t.sendToTutorTitle}
             >
-              <SendToBack className="h-3 w-3" />
+              <SendToBack className="h-3 w-3 text-zinc-400" />
               <span>{t.sendToTutor}</span>
             </button>
           </div>
         </div>
 
-        {/* One-Click Learning Toolkits Bar (Alpine) */}
-        {distro === 'alpine' && (
-          <div className="flex flex-wrap items-center gap-1.5 border-b border-zinc-900 bg-zinc-950/90 px-3 py-1.5">
-            <span className="text-[10px] font-medium text-zinc-500">{t.labToolsLabel}</span>
-            {LAB_PRESETS.map((preset) => {
-              const isInstalled = installedTools.includes(preset.probeBin);
-              const isInstalling = installingPreset === preset.id;
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  disabled={isInstalling || bootState !== 'ready' || !apkMirrorReady}
-                  onClick={() => void handleInstallPreset(preset.id)}
-                  title={preset.description[locale]}
-                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-medium transition disabled:opacity-50 ${
-                    isInstalled
-                      ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
-                      : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-amber-500/40 hover:text-amber-300'
-                  }`}
-                >
-                  {isInstalling ? (
-                    <Loader2 className="h-2.5 w-2.5 animate-spin text-amber-400" />
-                  ) : isInstalled ? (
-                    <Check className="h-2.5 w-2.5 text-emerald-400" />
-                  ) : (
-                    <PackagePlus className="h-2.5 w-2.5 text-zinc-400" />
-                  )}
-                  <span>{preset.label[locale]}</span>
-                </button>
-              );
-            })}
-            <button
-              type="button"
-              disabled={bootState !== 'ready'}
-              onClick={handleFreshSandbox}
-              title={t.freshSandboxTitle}
-              className="ml-auto inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[10px] font-medium text-zinc-300 transition hover:border-sky-500/40 hover:text-sky-300 disabled:opacity-50"
-            >
-              <FolderSync className="h-2.5 w-2.5 text-sky-400" />
-              <span>{t.freshSandbox}</span>
-            </button>
-          </div>
-        )}
-
         {/* Status / Diagnostics bar */}
-        <div className="flex items-center justify-between border-b border-zinc-900 bg-zinc-950/60 px-3 py-1 text-[11px] text-zinc-500">
-          <div className="flex items-center gap-1.5 truncate">
+        <div className="flex h-7 shrink-0 items-center justify-between gap-2 border-b border-zinc-900/90 bg-[#0b0b0e] px-3.5 text-[11px] text-zinc-500">
+          <div className="flex min-w-0 items-center gap-1.5">
             <Cpu className="h-3 w-3 shrink-0 text-zinc-600" />
             <span className="truncate">{statusNote}</span>
           </div>
           <span className="shrink-0 font-mono text-[10px] text-zinc-600">
-            aarch64 · wasm
+            {installedTools.length > 0 ? `${installedTools.length} tools · ` : ''}aarch64
           </span>
         </div>
 
         {/* Unsupported / Error banner */}
         {(bootState === 'unsupported' || errorDetail) && (
-          <div className="border-b border-red-500/30 bg-red-950/30 px-3 py-2.5 text-xs text-red-200">
+          <div className="border-b border-red-500/30 bg-red-950/30 px-3.5 py-2.5 text-xs text-red-200">
             <div className="flex items-start gap-2">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
               <div className="space-y-1">
@@ -925,9 +1012,9 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
         {/* xterm.js mount point */}
         <div ref={containerRef} className="min-h-0 flex-1 overflow-hidden" />
 
-        {/* Guest `tutor` command hint footer */}
-        <div className="border-t border-zinc-900 bg-zinc-950/90 px-3 py-1 text-[10px] text-zinc-500">
-          {t.labHint}
+        {/* Guest `tutor` command hint footer (aligned h-9 with Sidebar footer) */}
+        <div className="flex h-9 shrink-0 items-center border-t border-zinc-800/60 bg-[#0a0a0d] px-3.5 text-[10px] text-zinc-600">
+          <span className="truncate">{t.labHint}</span>
         </div>
       </section>
     );

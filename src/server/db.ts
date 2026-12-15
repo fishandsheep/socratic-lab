@@ -18,6 +18,8 @@ interface SessionRow {
   topic: string;
   agent_id: string;
   model_id: string | null;
+  reasoning_effort: string | null;
+  thinking_enabled: number;
   remote_session_id: string | null;
   tutor_mode: string;
   skill_map_json: string | null;
@@ -67,6 +69,8 @@ export class LearningStore {
         topic TEXT NOT NULL DEFAULT '',
         agent_id TEXT NOT NULL,
         model_id TEXT,
+        reasoning_effort TEXT,
+        thinking_enabled INTEGER NOT NULL DEFAULT 1,
         remote_session_id TEXT,
         tutor_mode TEXT NOT NULL DEFAULT 'socratic',
         skill_map_json TEXT,
@@ -91,10 +95,16 @@ export class LearningStore {
       CREATE INDEX IF NOT EXISTS idx_messages_session_created ON messages(session_id, created_at ASC);
     `);
 
-    // Smooth migration for existing databases created before skill_map_json existed
+    // Smooth migration for existing databases
     const cols = this.db.prepare('PRAGMA table_info(sessions)').all() as Array<{ name: string }>;
     if (!cols.some((c) => c.name === 'skill_map_json')) {
       this.db.exec('ALTER TABLE sessions ADD COLUMN skill_map_json TEXT;');
+    }
+    if (!cols.some((c) => c.name === 'reasoning_effort')) {
+      this.db.exec('ALTER TABLE sessions ADD COLUMN reasoning_effort TEXT;');
+    }
+    if (!cols.some((c) => c.name === 'thinking_enabled')) {
+      this.db.exec('ALTER TABLE sessions ADD COLUMN thinking_enabled INTEGER NOT NULL DEFAULT 1;');
     }
   }
 
@@ -105,6 +115,8 @@ export class LearningStore {
       topic: row.topic,
       agentId: row.agent_id as AgentId,
       modelId: row.model_id,
+      reasoningEffort: row.reasoning_effort ?? null,
+      thinkingEnabled: row.thinking_enabled !== 0,
       remoteSessionId: row.remote_session_id,
       tutorMode: (row.tutor_mode === 'direct' ? 'direct' : 'socratic') as TutorMode,
       skillMap: safeJsonParse<SkillMapSnapshot>(row.skill_map_json) ?? null,
@@ -146,6 +158,8 @@ export class LearningStore {
     topic?: string;
     agentId: AgentId;
     modelId?: string | null;
+    reasoningEffort?: string | null;
+    thinkingEnabled?: boolean;
     tutorMode?: TutorMode;
   }): SessionRecord {
     const now = Date.now();
@@ -153,13 +167,25 @@ export class LearningStore {
     const title = (input.title?.trim() || input.topic?.trim() || 'New Learning Session').slice(0, 120);
     const topic = (input.topic?.trim() || '').slice(0, 200);
     const tutorMode: TutorMode = input.tutorMode === 'direct' ? 'direct' : 'socratic';
+    const thinkingEnabled = input.thinkingEnabled !== false;
 
     this.db
       .prepare(
-        `INSERT INTO sessions (id, title, topic, agent_id, model_id, remote_session_id, tutor_mode, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
+        `INSERT INTO sessions (id, title, topic, agent_id, model_id, reasoning_effort, thinking_enabled, remote_session_id, tutor_mode, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
       )
-      .run(id, title, topic, input.agentId, input.modelId ?? null, tutorMode, now, now);
+      .run(
+        id,
+        title,
+        topic,
+        input.agentId,
+        input.modelId ?? null,
+        input.reasoningEffort ?? null,
+        thinkingEnabled ? 1 : 0,
+        tutorMode,
+        now,
+        now,
+      );
 
     return {
       id,
@@ -167,6 +193,8 @@ export class LearningStore {
       topic,
       agentId: input.agentId,
       modelId: input.modelId ?? null,
+      reasoningEffort: input.reasoningEffort ?? null,
+      thinkingEnabled,
       remoteSessionId: null,
       tutorMode,
       skillMap: null,
@@ -182,6 +210,8 @@ export class LearningStore {
       topic: string;
       agentId: AgentId;
       modelId: string | null;
+      reasoningEffort: string | null;
+      thinkingEnabled: boolean;
       remoteSessionId: string | null;
       tutorMode: TutorMode;
       skillMap: SkillMapSnapshot | null;
@@ -195,6 +225,16 @@ export class LearningStore {
     const nextTopic = patch.topic !== undefined ? patch.topic.trim().slice(0, 200) : existing.topic;
     const nextAgentId = patch.agentId ?? existing.agentId;
     const nextModelId = patch.modelId !== undefined ? patch.modelId : existing.modelId;
+    const nextEffort =
+      patch.reasoningEffort !== undefined
+        ? patch.reasoningEffort
+        : patch.agentId && patch.agentId !== existing.agentId
+          ? null
+          : existing.reasoningEffort;
+    const nextThinking =
+      patch.thinkingEnabled !== undefined
+        ? patch.thinkingEnabled
+        : existing.thinkingEnabled;
     const nextRemote =
       patch.remoteSessionId !== undefined
         ? patch.remoteSessionId
@@ -207,7 +247,7 @@ export class LearningStore {
     this.db
       .prepare(
         `UPDATE sessions
-         SET title = ?, topic = ?, agent_id = ?, model_id = ?, remote_session_id = ?, tutor_mode = ?, skill_map_json = ?, updated_at = ?
+         SET title = ?, topic = ?, agent_id = ?, model_id = ?, reasoning_effort = ?, thinking_enabled = ?, remote_session_id = ?, tutor_mode = ?, skill_map_json = ?, updated_at = ?
          WHERE id = ?`,
       )
       .run(
@@ -215,6 +255,8 @@ export class LearningStore {
         nextTopic,
         nextAgentId,
         nextModelId,
+        nextEffort,
+        nextThinking ? 1 : 0,
         nextRemote,
         nextMode,
         nextSkillMap ? JSON.stringify(nextSkillMap) : null,
@@ -228,6 +270,8 @@ export class LearningStore {
       topic: nextTopic,
       agentId: nextAgentId,
       modelId: nextModelId,
+      reasoningEffort: nextEffort,
+      thinkingEnabled: nextThinking,
       remoteSessionId: nextRemote,
       tutorMode: nextMode,
       skillMap: nextSkillMap,

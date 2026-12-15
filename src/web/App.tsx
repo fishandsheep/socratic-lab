@@ -8,52 +8,71 @@ import {
 import type {
   ActiveTurnSnapshot,
   AgentDescriptor,
+  AgentEffortOption,
   AgentId,
   AgentModelOption,
   AgentStatusState,
   ApprovalRequest,
   AuthStatusResponse,
   LabEnvironmentState,
-  LabPresetId,
+  LabRepairResponse,
+  LabSetupPlan,
+  LabSetupResult,
   Locale,
   MessageRecord,
   SessionRecord,
   StreamEvent,
   TutorMode,
 } from '../shared/types.js';
-import { detectTopicPreset } from '../shared/socratic.js';
 import { api, subscribeSessionEvents } from './api.js';
 import { getInitialLocale, MESSAGES, saveLocale } from './i18n.js';
 import { buildMarkdownExport } from './utils/exportNotes.js';
 import { AuthGate } from './components/AuthGate.js';
 import { Sidebar } from './components/Sidebar.js';
-import { TutorPane, type StreamingDraft } from './components/TutorPane.js';
+import {
+  TutorPane,
+  type LabSetupBannerState,
+  type StreamingDraft,
+} from './components/TutorPane.js';
 import { TerminalLab, type TerminalLabHandle } from './components/TerminalLab.js';
+import { LabRepairModal } from './components/LabRepairModal.js';
 
 const LAB_WIDTH_STORAGE_KEY = 'socratic-lab-terminal-width';
+const SIDEBAR_OPEN_STORAGE_KEY = 'socratic-lab-sidebar-open';
 const DEFAULT_LAB_WIDTH = 520;
 const MIN_LAB_WIDTH = 340;
 const MAX_LAB_WIDTH = 860;
 const SIDEBAR_WIDTH_PX = 256;
 const MIN_TUTOR_WIDTH_PX = 360;
 
-function clampLabWidth(candidate: number, viewportWidth?: number): number {
+function clampLabWidth(
+  candidate: number,
+  sidebarOpen: boolean,
+  viewportWidth?: number,
+): number {
   const vw =
     viewportWidth ?? (typeof window !== 'undefined' ? window.innerWidth : 1440);
+  const sidebarW = sidebarOpen ? SIDEBAR_WIDTH_PX : 0;
   const viewportMax = Math.max(
     MIN_LAB_WIDTH,
-    Math.min(MAX_LAB_WIDTH, vw - SIDEBAR_WIDTH_PX - MIN_TUTOR_WIDTH_PX),
+    Math.min(MAX_LAB_WIDTH, vw - sidebarW - MIN_TUTOR_WIDTH_PX),
   );
   return Math.min(viewportMax, Math.max(MIN_LAB_WIDTH, candidate));
 }
 
-function loadInitialLabWidth(): number {
+function loadInitialSidebarOpen(): boolean {
+  if (typeof window === 'undefined') return true;
+  const saved = window.localStorage.getItem(SIDEBAR_OPEN_STORAGE_KEY);
+  return saved === 'false' ? false : true;
+}
+
+function loadInitialLabWidth(sidebarOpen: boolean): number {
   if (typeof window === 'undefined') return DEFAULT_LAB_WIDTH;
   const raw = Number(window.localStorage.getItem(LAB_WIDTH_STORAGE_KEY));
   if (Number.isFinite(raw) && raw >= MIN_LAB_WIDTH) {
-    return clampLabWidth(raw);
+    return clampLabWidth(raw, sidebarOpen);
   }
-  return clampLabWidth(DEFAULT_LAB_WIDTH);
+  return clampLabWidth(DEFAULT_LAB_WIDTH, sidebarOpen);
 }
 
 export function App() {
@@ -71,37 +90,79 @@ export function App() {
   const [agentLiveStatus, setAgentLiveStatus] = useState<AgentStatusState>('available');
   const [agentStatusDetail, setAgentStatusDetail] = useState<string | null>(null);
   const [sessionModels, setSessionModels] = useState<Record<string, AgentModelOption[]>>({});
+  const [sessionEfforts, setSessionEfforts] = useState<Record<string, AgentEffortOption[]>>({});
+  const [modelEffortsMap, setModelEffortsMap] = useState<
+    Record<string, { options: AgentEffortOption[]; defaultEffort?: string }>
+  >({});
+  const [labSetupNotice, setLabSetupNotice] = useState<LabSetupBannerState | null>(null);
+  const [labFailureModal, setLabFailureModal] = useState<{
+    repair: LabRepairResponse;
+    failed: LabSetupResult;
+  } | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+
+  // Pending preferences used when activeSessionId === null (clean empty welcome screen)
+  const [pendingAgentId, setPendingAgentId] = useState<AgentId>('antigravity');
+  const [pendingModelId, setPendingModelId] = useState<string | null>(null);
+  const [pendingEffort, setPendingEffort] = useState<string | null>(null);
+  const [pendingThinkingEnabled, setPendingThinkingEnabled] = useState<boolean>(true);
+  const [pendingTutorMode, setPendingTutorMode] = useState<TutorMode>('socratic');
 
   const [draftInput, setDraftInput] = useState('');
   const [attachedTerminalOutput, setAttachedTerminalOutput] = useState<string | null>(null);
-  const [autoAttachTerminal, setAutoAttachTerminal] = useState(true);
+  // Default OFF: avoids flooding Tutor context with Alpine boot logs unless explicitly toggled or sent
+  const [autoAttachTerminal, setAutoAttachTerminal] = useState(false);
   const [terminalLineCount, setTerminalLineCount] = useState(0);
   const [lastRunCommand, setLastRunCommand] = useState<string | null>(null);
-  const [suggestedPreset, setSuggestedPreset] = useState<LabPresetId | null>(null);
+  const [liveAnnouncement, setLiveAnnouncement] = useState('');
   const [labEnv, setLabEnv] = useState<LabEnvironmentState>({
     distro: 'alpine',
     ready: false,
     installedTools: [],
-    activePresets: [],
     apkMirrorReady: false,
   });
 
-  // Layout controls + resizable desktop split pane
+  // Layout controls + collapsible desktop left sidebar & resizable right lab pane
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [mobileTab, setMobileTab] = useState<'tutor' | 'terminal'>('tutor');
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState<boolean>(
+    loadInitialSidebarOpen,
+  );
   const [desktopLabOpen, setDesktopLabOpen] = useState(true);
-  const [desktopLabWidth, setDesktopLabWidth] = useState<number>(loadInitialLabWidth);
+  const [desktopLabWidth, setDesktopLabWidth] = useState<number>(() =>
+    loadInitialLabWidth(loadInitialSidebarOpen()),
+  );
   const [resizingLab, setResizingLab] = useState(false);
 
   const terminalRef = useRef<TerminalLabHandle | null>(null);
   const activeSessionIdRef = useRef<string | null>(null);
+  const sessionsRef = useRef<SessionRecord[]>([]);
   const localeRef = useRef<Locale>(locale);
   const probedAgentsRef = useRef(new Set<AgentId>());
+  const probedModelKeysRef = useRef(new Set<string>());
+  const labNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const effectiveAgentIdRef = useRef<AgentId>('antigravity');
+  const effectiveModelIdRef = useRef<string | null>(null);
+  const desktopSidebarOpenRef = useRef(desktopSidebarOpen);
   activeSessionIdRef.current = activeSessionId;
+  sessionsRef.current = sessions;
   localeRef.current = locale;
+  desktopSidebarOpenRef.current = desktopSidebarOpen;
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) ?? null;
+  const effectiveAgentId: AgentId = activeSession?.agentId ?? pendingAgentId;
+  const effectiveModelId: string | null = activeSession
+    ? activeSession.modelId
+    : pendingModelId;
+  effectiveAgentIdRef.current = effectiveAgentId;
+  effectiveModelIdRef.current = effectiveModelId;
+  const effectiveReasoningEffort: string | null = activeSession
+    ? activeSession.reasoningEffort
+    : pendingEffort;
+  const effectiveThinkingEnabled: boolean = activeSession
+    ? activeSession.thinkingEnabled
+    : pendingThinkingEnabled;
+  const effectiveTutorMode: TutorMode = activeSession?.tutorMode ?? pendingTutorMode;
 
   const handleToggleLocale = useCallback(() => {
     setLocale((prev) => {
@@ -109,6 +170,118 @@ export function App() {
       saveLocale(next);
       return next;
     });
+  }, []);
+
+  const handleToggleDesktopSidebar = useCallback(() => {
+    setDesktopSidebarOpen((prev) => {
+      const next = !prev;
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem(SIDEBAR_OPEN_STORAGE_KEY, String(next));
+      }
+      setDesktopLabWidth((w) => clampLabWidth(w, next, window.innerWidth));
+      return next;
+    });
+  }, []);
+
+  const triggerLabSetupPlan = useCallback((plan: LabSetupPlan) => {
+    const label =
+      plan.note ||
+      (plan.packages.length > 0 ? plan.packages.join(', ') : 'sandbox');
+    if (labNoticeTimerRef.current) {
+      clearTimeout(labNoticeTimerRef.current);
+      labNoticeTimerRef.current = null;
+    }
+    setLabSetupNotice({
+      status: 'active',
+      text: `${MESSAGES[localeRef.current].labProvisioningBanner}: ${label}...`,
+    });
+
+    void (async () => {
+      const initial = await terminalRef.current?.provisionPlan(plan);
+      if (!initial) {
+        setLabSetupNotice(null);
+        return;
+      }
+      if (initial.ok) {
+        setLabSetupNotice({
+          status: 'success',
+          text: `${MESSAGES[localeRef.current].labProvisionDoneBanner} (${label})`,
+        });
+        labNoticeTimerRef.current = setTimeout(() => {
+          setLabSetupNotice(null);
+        }, 4500);
+        return;
+      }
+
+      // Launch isolated background subprocess to diagnose & attempt repair (never touches main chat!)
+      setLabSetupNotice({
+        status: 'active',
+        text: MESSAGES[localeRef.current].labProvisionDiagnosingBanner,
+      });
+
+      let repair: LabRepairResponse;
+      try {
+        const res = await api.repairLabSetup({
+          agentId: effectiveAgentIdRef.current,
+          modelId: effectiveModelIdRef.current,
+          locale: localeRef.current,
+          failed: initial,
+          labEnv: terminalRef.current?.getEnvironment() ?? null,
+        });
+        repair = res.repair;
+      } catch (err) {
+        const isZh = localeRef.current === 'zh';
+        const msg = err instanceof Error ? err.message : String(err);
+        repair = {
+          diagnosis: initial.error || msg,
+          impact: isZh
+            ? '右侧终端未能安装所需依赖，涉及这些工具的实操命令暂不可用；但左侧苏格拉底对话与其余内置命令仍可正常使用。'
+            : 'Required packages could not be installed in Practice Lab; commands using them will not run yet, while Socratic Q&A continues normally.',
+          suggestion: isZh
+            ? '建议点击下方「重置终端磁盘」清空旧缓存后重试，或继续概念学习。'
+            : 'Click "Reset Lab Disk" below to clear space and retry, or continue learning via Q&A.',
+          canRetry: false,
+          retryPlan: null,
+        };
+      }
+
+      // If the background subprocess proposed a safer/corrected Alpine plan, retry once automatically
+      if (repair.canRetry && repair.retryPlan) {
+        const retryLabel =
+          repair.retryPlan.note ||
+          repair.retryPlan.packages.join(', ') ||
+          label;
+        setLabSetupNotice({
+          status: 'active',
+          text: `${MESSAGES[localeRef.current].labProvisionRetryingBanner}: ${retryLabel}...`,
+        });
+        const retryRes = await terminalRef.current?.provisionPlan(repair.retryPlan);
+        if (retryRes?.ok) {
+          setLabSetupNotice({
+            status: 'success',
+            text: `${MESSAGES[localeRef.current].labProvisionHealedBanner} (${retryLabel})`,
+          });
+          labNoticeTimerRef.current = setTimeout(() => {
+            setLabSetupNotice(null);
+          }, 4500);
+          return;
+        }
+        // Retry also failed — show modal with full root cause + impact!
+        setLabSetupNotice(null);
+        setLabFailureModal({
+          repair,
+          failed: retryRes ?? initial,
+        });
+        return;
+      }
+
+      // Cannot auto-repair — pop up modal explaining root cause & impact on learning
+      setLabSetupNotice(null);
+      setLabFailureModal({
+        repair,
+        failed: initial,
+      });
+    })();
   }, []);
 
   const bootstrap = useCallback(async () => {
@@ -122,19 +295,19 @@ export function App() {
         api.listSessions(),
       ]);
       setAgents(agentList);
+      setSessions(sessionList);
+
+      const preferredAgent =
+        agentList.find((a) => a.installed)?.id ?? 'antigravity';
+      setPendingAgentId(preferredAgent);
 
       if (sessionList.length > 0) {
-        setSessions(sessionList);
-        setActiveSessionId((prev) => prev ?? sessionList[0].id);
+        setActiveSessionId((prev) =>
+          prev && sessionList.some((s) => s.id === prev) ? prev : sessionList[0].id,
+        );
       } else {
-        const preferredAgent =
-          agentList.find((a) => a.installed)?.id ?? 'antigravity';
-        const { session } = await api.createSession({
-          agentId: preferredAgent,
-          tutorMode: 'socratic',
-        });
-        setSessions([session]);
-        setActiveSessionId(session.id);
+        setActiveSessionId(null);
+        setMessages([]);
       }
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Failed to load workspace');
@@ -145,21 +318,50 @@ export function App() {
     void bootstrap();
   }, [bootstrap]);
 
-  // Pre-turn model discovery for the currently selected installed agent
   useEffect(() => {
-    if (!authStatus?.authenticated || !activeSession) return;
-    const agentId = activeSession.agentId;
+    return () => {
+      if (labNoticeTimerRef.current) clearTimeout(labNoticeTimerRef.current);
+    };
+  }, []);
+
+  // Pre-turn model & per-model effort discovery for the currently selected installed ACP agent
+  useEffect(() => {
+    if (!authStatus?.authenticated) return;
+    const agentId = effectiveAgentId;
     const desc = agents.find((a) => a.id === agentId);
     if (!desc || !desc.installed || desc.protocol !== 'acp') return;
-    if (desc.models.length > 0 || probedAgentsRef.current.has(agentId)) return;
 
-    probedAgentsRef.current.add(agentId);
+    const targetModelId = effectiveModelId ?? desc.defaultModelId ?? null;
+    const needsInitialModels =
+      desc.models.length === 0 && !probedAgentsRef.current.has(agentId);
+    const modelCacheKey = targetModelId ? `${agentId}:${targetModelId}` : null;
+    const needsModelEffortProbe =
+      Boolean(modelCacheKey) && !probedModelKeysRef.current.has(modelCacheKey!);
+
+    if (!needsInitialModels && !needsModelEffortProbe) return;
+
+    if (needsInitialModels) probedAgentsRef.current.add(agentId);
+    if (modelCacheKey) probedModelKeysRef.current.add(modelCacheKey);
     setProbingAgentId(agentId);
 
     void api
-      .probeAgent(agentId)
-      .then(({ agent }) => {
-        setAgents((prev) => prev.map((a) => (a.id === agent.id ? agent : a)));
+      .probeAgent(agentId, targetModelId)
+      .then((res) => {
+        setAgents((prev) =>
+          prev.map((a) => (a.id === res.agent.id ? res.agent : a)),
+        );
+        const resolvedModelId = res.modelId ?? res.agent.defaultModelId ?? targetModelId;
+        if (resolvedModelId) {
+          const key = `${agentId}:${resolvedModelId}`;
+          probedModelKeysRef.current.add(key);
+          setModelEffortsMap((prev) => ({
+            ...prev,
+            [key]: {
+              options: res.effortOptions ?? [],
+              defaultEffort: res.defaultEffort,
+            },
+          }));
+        }
       })
       .catch(() => {
         // Non-fatal: user can still send messages normally
@@ -167,12 +369,14 @@ export function App() {
       .finally(() => {
         setProbingAgentId((curr) => (curr === agentId ? null : curr));
       });
-  }, [activeSession, agents, authStatus?.authenticated]);
+  }, [effectiveAgentId, effectiveModelId, agents, authStatus?.authenticated]);
 
   // Desktop split-pane mouse drag resize + viewport clamp
   useEffect(() => {
     function handleWindowResize() {
-      setDesktopLabWidth((prev) => clampLabWidth(prev, window.innerWidth));
+      setDesktopLabWidth((prev) =>
+        clampLabWidth(prev, desktopSidebarOpenRef.current, window.innerWidth),
+      );
     }
     window.addEventListener('resize', handleWindowResize);
     return () => window.removeEventListener('resize', handleWindowResize);
@@ -182,7 +386,13 @@ export function App() {
     if (!resizingLab) return;
 
     function handleMouseMove(e: MouseEvent) {
-      setDesktopLabWidth(clampLabWidth(window.innerWidth - e.clientX, window.innerWidth));
+      setDesktopLabWidth(
+        clampLabWidth(
+          window.innerWidth - e.clientX,
+          desktopSidebarOpenRef.current,
+          window.innerWidth,
+        ),
+      );
     }
 
     function handleMouseUp() {
@@ -208,7 +418,7 @@ export function App() {
     }
   }, [desktopLabWidth, resizingLab]);
 
-  // Hydrate selected session FIRST, then open SSE stream (eliminates stale overwrite race)
+  // Hydrate selected session FIRST, then open SSE stream
   useEffect(() => {
     if (!authStatus?.authenticated || !activeSessionId) return;
 
@@ -243,7 +453,13 @@ export function App() {
           if (ev.models && ev.models.length > 0) {
             setSessionModels((prev) => ({ ...prev, [activeSessionId]: ev.models! }));
           }
-          if (ev.title || ev.currentModelId) {
+          if (ev.effortOptions && ev.effortOptions.length > 0) {
+            setSessionEfforts((prev) => ({
+              ...prev,
+              [activeSessionId]: ev.effortOptions!,
+            }));
+          }
+          if (ev.title || ev.currentModelId || ev.currentEffort) {
             setSessions((prev) =>
               prev.map((s) =>
                 s.id === activeSessionId
@@ -251,6 +467,7 @@ export function App() {
                       ...s,
                       title: ev.title || s.title,
                       modelId: ev.currentModelId ?? s.modelId,
+                      reasoningEffort: ev.currentEffort ?? s.reasoningEffort,
                     }
                   : s,
               ),
@@ -314,6 +531,8 @@ export function App() {
               s.id === activeSessionId ? { ...s, skillMap: ev.skillMap } : s,
             ),
           );
+        } else if (ev.type === 'lab_setup') {
+          triggerLabSetupPlan(ev.plan);
         } else if (ev.type === 'approval_required') {
           setPendingApprovals((prev) =>
             prev.some((a) => a.approvalId === ev.approval.approvalId)
@@ -325,11 +544,25 @@ export function App() {
             prev.filter((a) => a.approvalId !== ev.approvalId),
           );
         } else if (ev.type === 'turn_done') {
-          setStreaming(null);
           setAgentStatusDetail(null);
-          setMessages((prev) =>
-            prev.some((m) => m.id === ev.message.id) ? prev : [...prev, ev.message],
-          );
+          setStreaming((prev) => {
+            if (!prev || !ev.message.content.trim()) {
+              setMessages((msgs) =>
+                msgs.some((m) => m.id === ev.message.id) ? msgs : [...msgs, ev.message],
+              );
+              setLiveAnnouncement(MESSAGES[localeRef.current].responseReadyAnnouncement);
+              return null;
+            }
+            return {
+              ...prev,
+              content: ev.message.content,
+              thinking: ev.message.thinking ?? prev.thinking,
+              toolCalls: ev.message.toolCalls ?? prev.toolCalls,
+              usage: ev.message.usage ?? prev.usage,
+              isDone: true,
+              settledMessage: ev.message,
+            };
+          });
           void api.listAgents().then((r) => setAgents(r.agents)).catch(() => {});
           void api.listSessions().then((r) => setSessions(r.sessions)).catch(() => {});
         } else if (ev.type === 'error') {
@@ -353,8 +586,6 @@ export function App() {
         setSessions((prev) =>
           prev.map((s) => (s.id === res.session.id ? res.session : s)),
         );
-        const detected = detectTopicPreset(`${res.session.title} ${res.session.topic}`);
-        setSuggestedPreset(detected);
         connectSse();
       })
       .catch((err) => {
@@ -368,26 +599,26 @@ export function App() {
       cancelled = true;
       unsubscribe?.();
     };
-  }, [activeSessionId, authStatus?.authenticated]);
+  }, [activeSessionId, authStatus?.authenticated, triggerLabSetupPlan]);
 
-  async function handleCreateSession() {
-    try {
-      const preferredAgent =
-        activeSession?.agentId ?? agents.find((a) => a.installed)?.id ?? 'antigravity';
-      const { session } = await api.createSession({
-        agentId: preferredAgent,
-        tutorMode: activeSession?.tutorMode ?? 'socratic',
-      });
-      setSessions((prev) => [session, ...prev]);
-      setActiveSessionId(session.id);
-      setMessages([]);
-      setSuggestedPreset(null);
-      setLastRunCommand(null);
-      setMobileSidebarOpen(false);
-      setMobileTab('tutor');
-    } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : 'Failed to create session');
+  function handleStartNewSessionCanvas() {
+    if (activeSession) {
+      setPendingAgentId(activeSession.agentId);
+      setPendingModelId(activeSession.modelId);
+      setPendingEffort(activeSession.reasoningEffort);
+      setPendingThinkingEnabled(activeSession.thinkingEnabled);
+      setPendingTutorMode(activeSession.tutorMode);
     }
+    setActiveSessionId(null);
+    setMessages([]);
+    setStreaming(null);
+    setPendingApprovals([]);
+    setLastRunCommand(null);
+    setAgentStatusDetail(null);
+    setAgentLiveStatus('available');
+    setErrorBanner(null);
+    setMobileSidebarOpen(false);
+    setMobileTab('tutor');
   }
 
   async function handleRenameSession(id: string, title: string) {
@@ -402,13 +633,18 @@ export function App() {
   async function handleDeleteSession(id: string) {
     try {
       await api.deleteSession(id);
-      const remaining = sessions.filter((s) => s.id !== id);
-      setSessions(remaining);
-      if (activeSessionId === id) {
-        if (remaining.length > 0) {
-          setActiveSessionId(remaining[0].id);
-        } else {
-          await handleCreateSession();
+      const remaining = sessionsRef.current.filter((s) => s.id !== id);
+      setSessions((prev) => prev.filter((s) => s.id !== id));
+      if (activeSessionIdRef.current === id) {
+        const nextId = remaining.length > 0 ? remaining[0].id : null;
+        setActiveSessionId(nextId);
+        if (nextId === null) {
+          setMessages([]);
+          setStreaming(null);
+          setPendingApprovals([]);
+          setLastRunCommand(null);
+          setAgentStatusDetail(null);
+          setAgentLiveStatus('available');
         }
       }
     } catch (err) {
@@ -416,29 +652,50 @@ export function App() {
     }
   }
 
-  async function handleUpdateSession(
-    patch: Partial<{ agentId: AgentId; modelId: string | null; tutorMode: TutorMode }>,
+  async function handleUpdatePreferences(
+    patch: Partial<{
+      agentId: AgentId;
+      modelId: string | null;
+      reasoningEffort: string | null;
+      thinkingEnabled: boolean;
+      tutorMode: TutorMode;
+    }>,
   ) {
-    if (!activeSessionId) return;
-    const { session } = await api.updateSession(activeSessionId, patch);
-    setSessions((prev) => prev.map((s) => (s.id === session.id ? session : s)));
+    if (!activeSessionId) {
+      if (patch.agentId !== undefined) {
+        setPendingAgentId(patch.agentId);
+        setPendingModelId(null);
+        setPendingEffort(null);
+      }
+      if (patch.modelId !== undefined) {
+        setPendingModelId(patch.modelId);
+        setPendingEffort(null);
+      }
+      if (patch.reasoningEffort !== undefined) setPendingEffort(patch.reasoningEffort);
+      if (patch.thinkingEnabled !== undefined) {
+        setPendingThinkingEnabled(patch.thinkingEnabled);
+      }
+      if (patch.tutorMode !== undefined) setPendingTutorMode(patch.tutorMode);
+      return;
+    }
+    try {
+      const nextPatch =
+        patch.modelId !== undefined && patch.reasoningEffort === undefined
+          ? { ...patch, reasoningEffort: null }
+          : patch;
+      const { session } = await api.updateSession(activeSessionId, nextPatch);
+      setSessions((prev) => prev.map((s) => (s.id === session.id ? session : s)));
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to update session');
+    }
   }
 
   const sendMessageInternal = useCallback(
-    async (
-      rawText: string,
-      explicitTerminalContext?: string | null,
-      forcePreset?: LabPresetId | null,
-    ) => {
-      const sid = activeSessionIdRef.current;
-      if (!sid) return;
+    async (rawText: string, explicitTerminalContext?: string | null) => {
       const text = rawText.trim();
       if (!text) return;
 
-      const detected = forcePreset ?? detectTopicPreset(text);
-      if (detected) {
-        setSuggestedPreset(detected);
-      }
+      let sid = activeSessionIdRef.current;
 
       let termContext = explicitTerminalContext ?? attachedTerminalOutput;
       if (!termContext && autoAttachTerminal && terminalRef.current) {
@@ -454,12 +711,30 @@ export function App() {
       setErrorBanner(null);
 
       try {
+        if (!sid) {
+          const { session: created } = await api.createSession({
+            agentId: effectiveAgentId,
+            modelId: effectiveModelId,
+            reasoningEffort: effectiveReasoningEffort,
+            thinkingEnabled: effectiveThinkingEnabled,
+            tutorMode: effectiveTutorMode,
+          });
+          sid = created.id;
+          activeSessionIdRef.current = created.id;
+          setSessions((prev) => [created, ...prev]);
+          setActiveSessionId(created.id);
+        }
+
         const res = await api.sendMessage(sid, text, {
           terminalContext: termContext,
           labEnv: currentLabEnv,
           locale: localeRef.current,
         });
-        setMessages((prev) => [...prev, res.userMessage]);
+        setMessages((prev) =>
+          prev.some((m) => m.id === res.userMessage.id)
+            ? prev
+            : [...prev, res.userMessage],
+        );
         if (res.session) {
           setSessions((prev) =>
             prev.map((s) => (s.id === res.session.id ? res.session : s)),
@@ -470,26 +745,46 @@ export function App() {
         setErrorBanner(err instanceof Error ? err.message : 'Failed to send message');
       }
     },
-    [attachedTerminalOutput, autoAttachTerminal, labEnv],
+    [
+      attachedTerminalOutput,
+      autoAttachTerminal,
+      effectiveAgentId,
+      effectiveModelId,
+      effectiveReasoningEffort,
+      effectiveThinkingEnabled,
+      effectiveTutorMode,
+      labEnv,
+    ],
   );
 
-  function handlePickStarterTopic(prompt: string, preset: LabPresetId) {
-    setSuggestedPreset(preset);
-    if (terminalRef.current && !labEnv.activePresets.includes(preset)) {
-      void terminalRef.current.installPreset(preset);
-    }
-    void sendMessageInternal(prompt, null, preset);
-  }
-
-  function handleInstallSuggestedPreset(preset: LabPresetId) {
-    setDesktopLabOpen(true);
-    void terminalRef.current?.installPreset(preset);
+  function handlePickStarterTopic(prompt: string) {
+    void sendMessageInternal(prompt, null);
   }
 
   async function handleCancelTurn() {
     if (!activeSessionId) return;
     await api.cancelTurn(activeSessionId).catch(() => {});
   }
+
+  const handleStreamingSettled = useCallback(() => {
+    setStreaming((prev) => {
+      if (!prev || !prev.isDone) return prev;
+      const finalMsg = prev.settledMessage;
+      if (finalMsg) {
+        setMessages((msgs) =>
+          msgs.some((m) => m.id === finalMsg.id) ? msgs : [...msgs, finalMsg],
+        );
+      }
+      setLiveAnnouncement(MESSAGES[localeRef.current].responseReadyAnnouncement);
+      return null;
+    });
+  }, []);
+
+  const handleRetryLastTurn = useCallback(() => {
+    const lastUser = [...messages].reverse().find((m) => m.role === 'user');
+    if (!lastUser) return;
+    void sendMessageInternal(lastUser.content, lastUser.terminalContext ?? null);
+  }, [messages, sendMessageInternal]);
 
   async function handleResolveApproval(approvalId: string, optionId: string) {
     if (!activeSessionId) return;
@@ -530,10 +825,11 @@ export function App() {
     const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    const safeName = activeSession.title
-      .replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 48) || 'socratic-notes';
+    const safeName =
+      activeSession.title
+        .replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 48) || 'socratic-notes';
     a.href = url;
     a.download = `${safeName}.md`;
     a.click();
@@ -577,16 +873,26 @@ export function App() {
     );
   }
 
-  const currentAgentDesc = agents.find((a) => a.id === activeSession?.agentId);
+  const currentAgentDesc = agents.find((a) => a.id === effectiveAgentId);
   const availableModels =
     (activeSessionId ? sessionModels[activeSessionId] : undefined) ??
     currentAgentDesc?.models ??
+    [];
+  const resolvedModelIdForEfforts =
+    effectiveModelId ?? currentAgentDesc?.defaultModelId ?? availableModels[0]?.id ?? null;
+  const cachedPerModelEfforts = resolvedModelIdForEfforts
+    ? modelEffortsMap[`${effectiveAgentId}:${resolvedModelIdForEfforts}`]?.options
+    : undefined;
+  const availableEfforts =
+    cachedPerModelEfforts ??
+    (activeSessionId ? sessionEfforts[activeSessionId] : undefined) ??
+    currentAgentDesc?.effortOptions ??
     [];
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-zinc-950">
       {/* Mobile Top Bar (< lg) */}
-      <div className="flex items-center justify-between border-b border-zinc-800/90 bg-zinc-950 px-3 py-2 lg:hidden">
+      <div className="flex h-12 shrink-0 items-center justify-between border-b border-zinc-800/70 bg-zinc-950 px-3 lg:hidden">
         <button
           type="button"
           onClick={() => setMobileSidebarOpen(true)}
@@ -601,20 +907,20 @@ export function App() {
           <button
             type="button"
             onClick={handleToggleLocale}
-            className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-300"
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
           >
-            <Languages className="h-3 w-3 text-amber-400" />
+            <Languages className="h-3.5 w-3.5" />
             {locale === 'zh' ? 'EN' : '中文'}
           </button>
 
-          <div className="flex items-center rounded-lg border border-zinc-800 bg-zinc-900 p-0.5 text-[11px]">
+          <div className="flex items-center rounded-xl border border-zinc-800/80 bg-zinc-900/80 p-0.5 text-[11px]">
             <button
               type="button"
               onClick={() => setMobileTab('tutor')}
-              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium ${
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition ${
                 mobileTab === 'tutor'
-                  ? 'bg-amber-500 text-zinc-950'
-                  : 'text-zinc-400 hover:text-zinc-200'
+                  ? 'bg-zinc-800 text-zinc-100'
+                  : 'text-zinc-500 hover:text-zinc-300'
               }`}
             >
               <MessageSquare className="h-3 w-3" />
@@ -623,10 +929,10 @@ export function App() {
             <button
               type="button"
               onClick={() => setMobileTab('terminal')}
-              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium ${
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition ${
                 mobileTab === 'terminal'
-                  ? 'bg-emerald-500 text-zinc-950'
-                  : 'text-zinc-400 hover:text-zinc-200'
+                  ? 'bg-zinc-800 text-zinc-100'
+                  : 'text-zinc-500 hover:text-zinc-300'
               }`}
             >
               <TerminalSquare className="h-3 w-3" />
@@ -638,20 +944,23 @@ export function App() {
 
       {/* Main 3-Pane Body */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        {/* Desktop Sidebar */}
-        <div className="hidden w-64 shrink-0 lg:block">
-          <Sidebar
-            locale={locale}
-            sessions={sessions}
-            activeSessionId={activeSessionId}
-            authRequired={authStatus.authRequired}
-            onSelect={(id) => setActiveSessionId(id)}
-            onCreate={() => void handleCreateSession()}
-            onRename={(id, title) => void handleRenameSession(id, title)}
-            onDelete={(id) => void handleDeleteSession(id)}
-            onLogout={() => void handleLogout()}
-          />
-        </div>
+        {/* Collapsible Desktop Sidebar */}
+        {desktopSidebarOpen && (
+          <div className="hidden w-64 shrink-0 lg:block">
+            <Sidebar
+              locale={locale}
+              sessions={sessions}
+              activeSessionId={activeSessionId}
+              authRequired={authStatus.authRequired}
+              onSelect={(id) => setActiveSessionId(id)}
+              onCreate={handleStartNewSessionCanvas}
+              onRename={(id, title) => void handleRenameSession(id, title)}
+              onDelete={handleDeleteSession}
+              onLogout={() => void handleLogout()}
+              onCollapseDesktop={handleToggleDesktopSidebar}
+            />
+          </div>
+        )}
 
         {/* Mobile Drawer Sidebar */}
         {mobileSidebarOpen && (
@@ -666,9 +975,9 @@ export function App() {
                   setActiveSessionId(id);
                   setMobileSidebarOpen(false);
                 }}
-                onCreate={() => void handleCreateSession()}
+                onCreate={handleStartNewSessionCanvas}
                 onRename={(id, title) => void handleRenameSession(id, title)}
-                onDelete={(id) => void handleDeleteSession(id)}
+                onDelete={handleDeleteSession}
                 onLogout={() => void handleLogout()}
                 onCloseMobile={() => setMobileSidebarOpen(false)}
               />
@@ -692,60 +1001,100 @@ export function App() {
             locale={locale}
             onToggleLocale={handleToggleLocale}
             session={activeSession}
+            activeAgentId={effectiveAgentId}
+            activeModelId={effectiveModelId}
+            activeReasoningEffort={effectiveReasoningEffort}
+            activeThinkingEnabled={effectiveThinkingEnabled}
+            activeTutorMode={effectiveTutorMode}
             messages={messages}
             streaming={streaming}
             pendingApprovals={pendingApprovals}
             agents={agents}
             availableModels={availableModels}
-            probingModels={probingAgentId === activeSession?.agentId}
+            availableEfforts={availableEfforts}
+            probingModels={probingAgentId === effectiveAgentId}
             agentLiveStatus={agentLiveStatus}
             agentStatusDetail={agentStatusDetail}
+            labSetupNotice={labSetupNotice}
             errorBanner={errorBanner}
             draftInput={draftInput}
             attachedTerminalOutput={attachedTerminalOutput}
             autoAttachTerminal={autoAttachTerminal}
             terminalLineCount={terminalLineCount}
-            labEnv={labEnv}
-            suggestedPreset={suggestedPreset}
             lastRunCommand={lastRunCommand}
+            liveAnnouncement={liveAnnouncement}
             onDraftInputChange={setDraftInput}
             onClearAttachedTerminal={() => setAttachedTerminalOutput(null)}
             onToggleAutoAttachTerminal={() => setAutoAttachTerminal((v) => !v)}
-            onChangeAgent={(agentId) => void handleUpdateSession({ agentId, modelId: null })}
-            onChangeModel={(modelId) => void handleUpdateSession({ modelId })}
-            onChangeTutorMode={(tutorMode) => void handleUpdateSession({ tutorMode })}
+            onChangeAgent={(agentId) =>
+              void handleUpdatePreferences({
+                agentId,
+                modelId: null,
+                reasoningEffort: null,
+              })
+            }
+            onChangeModel={(modelId) => void handleUpdatePreferences({ modelId })}
+            onChangeReasoningEffort={(reasoningEffort) =>
+              void handleUpdatePreferences({
+                reasoningEffort,
+                ...(reasoningEffort === 'none'
+                  ? { thinkingEnabled: false }
+                  : !effectiveThinkingEnabled
+                    ? { thinkingEnabled: true }
+                    : {}),
+              })
+            }
+            onToggleThinking={() =>
+              void handleUpdatePreferences({
+                thinkingEnabled: !effectiveThinkingEnabled,
+              })
+            }
+            onChangeTutorMode={(tutorMode) =>
+              void handleUpdatePreferences({ tutorMode })
+            }
             onSendMessage={(text) => void sendMessageInternal(text)}
+            onRetryLastTurn={handleRetryLastTurn}
+            onStreamingSettled={handleStreamingSettled}
             onPickStarterTopic={handlePickStarterTopic}
-            onInstallSuggestedPreset={handleInstallSuggestedPreset}
             onSendLastRunOutput={handleSendLastRunOutput}
             onDismissLastRun={() => setLastRunCommand(null)}
+            onDiagnoseLabSetup={() => {}}
+            onDismissLabSetupNotice={() => setLabSetupNotice(null)}
             onCancelTurn={() => void handleCancelTurn()}
             onResolveApproval={handleResolveApproval}
             onRunInTerminal={handleRunInTerminal}
             onExportNotes={handleExportNotes}
             onDismissError={() => setErrorBanner(null)}
+            desktopSidebarOpen={desktopSidebarOpen}
+            onToggleDesktopSidebar={handleToggleDesktopSidebar}
             desktopLabOpen={desktopLabOpen}
             onToggleDesktopLab={() => setDesktopLabOpen((v) => !v)}
           />
         </div>
 
-        {/* Desktop Draggable Resize Handle */}
+        {/* Hairline Desktop Draggable Resize Handle */}
         {desktopLabOpen && (
           <div
             role="separator"
             aria-orientation="vertical"
             title={t.dragResizeHint}
             onMouseDown={() => setResizingLab(true)}
-            className={`hidden w-1.5 shrink-0 cursor-col-resize bg-zinc-900 transition hover:bg-amber-500/60 lg:block ${
-              resizingLab ? 'bg-amber-500/80' : ''
-            }`}
-          />
+            className="group relative hidden w-px shrink-0 cursor-col-resize bg-zinc-800/80 lg:block"
+          >
+            <div
+              className={`absolute inset-y-0 -right-1 -left-1 z-10 transition-colors ${
+                resizingLab
+                  ? 'bg-zinc-500/40'
+                  : 'bg-transparent group-hover:bg-zinc-600/25'
+              }`}
+            />
+          </div>
         )}
 
-        {/* Right Unkernel Practice Lab (stays mounted so Linux never reboots on tab switch) */}
+        {/* Right Unkernel Practice Lab */}
         <div
           style={desktopLabOpen ? { ['--lab-w' as string]: `${desktopLabWidth}px` } : undefined}
-          className={`min-h-0 border-l border-zinc-800/90 ${
+          className={`min-h-0 ${
             mobileTab === 'terminal' ? 'flex w-full flex-1' : 'hidden'
           } ${desktopLabOpen ? 'lg:flex lg:w-[var(--lab-w)] lg:flex-none' : 'lg:hidden'}`}
         >
@@ -760,6 +1109,17 @@ export function App() {
           />
         </div>
       </div>
+
+      {/* Modal shown when background repair subprocess cannot fix Lab environment */}
+      {labFailureModal && (
+        <LabRepairModal
+          locale={locale}
+          repair={labFailureModal.repair}
+          failed={labFailureModal.failed}
+          onResetDisk={() => void terminalRef.current?.resetDisk()}
+          onClose={() => setLabFailureModal(null)}
+        />
+      )}
     </div>
   );
 }

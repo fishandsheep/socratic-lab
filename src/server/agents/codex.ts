@@ -63,7 +63,29 @@ export class CodexAppServerAdapter implements AgentAdapter {
       installed,
       verifiedOnHost: false,
       status: state,
-      models: [],
+      models: [
+        {
+          id: 'gpt-5.3-codex',
+          name: 'OpenAI / GPT-5.3 Codex',
+          providerId: 'openai',
+          providerName: 'OpenAI',
+          displayName: 'GPT-5.3 Codex',
+        },
+        {
+          id: 'o4-mini',
+          name: 'OpenAI / o4-mini',
+          providerId: 'openai',
+          providerName: 'OpenAI',
+          displayName: 'o4-mini',
+        },
+      ],
+      defaultModelId: 'gpt-5.3-codex',
+      effortOptions: [
+        { id: 'low', name: 'Low' },
+        { id: 'medium', name: 'Medium' },
+        { id: 'high', name: 'High' },
+      ],
+      defaultEffort: 'medium',
       notes: installed
         ? 'Uses `codex app-server` JSON-RPC protocol.'
         : 'Codex CLI (`codex`) is not installed on this machine. Install `@openai/codex` and sign in to enable.',
@@ -328,6 +350,7 @@ export class CodexAppServerAdapter implements AgentAdapter {
           {
             threadId: opts.remoteSessionId,
             input: [{ type: 'text', text: opts.prompt }],
+            effort: opts.reasoningEffort || undefined,
           },
           30000,
         )

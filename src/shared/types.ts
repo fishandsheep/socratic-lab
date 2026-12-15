@@ -4,13 +4,34 @@ export type TutorMode = 'socratic' | 'direct';
 
 export type Locale = 'zh' | 'en';
 
-export type LabPresetId = 'git' | 'python' | 'systems' | 'network';
+export interface LabSetupPlan {
+  packages: string[];
+  commands?: string[];
+  note?: string;
+}
+
+export interface LabSetupResult {
+  ok: boolean;
+  plan: LabSetupPlan;
+  exitCode?: number;
+  stdout?: string;
+  stderr?: string;
+  error?: string;
+  diskFree?: string;
+}
+
+export interface LabRepairResponse {
+  diagnosis: string;
+  impact: string;
+  suggestion: string;
+  canRetry: boolean;
+  retryPlan?: LabSetupPlan | null;
+}
 
 export interface LabEnvironmentState {
   distro: 'alpine' | 'base';
   ready: boolean;
   installedTools: string[];
-  activePresets: LabPresetId[];
   apkMirrorReady: boolean;
 }
 
@@ -22,6 +43,14 @@ export type AgentStatusState =
   | 'error';
 
 export interface AgentModelOption {
+  id: string;
+  name: string;
+  providerId: string;
+  providerName: string;
+  displayName: string;
+}
+
+export interface AgentEffortOption {
   id: string;
   name: string;
 }
@@ -37,6 +66,8 @@ export interface AgentDescriptor {
   version?: string;
   models: AgentModelOption[];
   defaultModelId?: string;
+  effortOptions: AgentEffortOption[];
+  defaultEffort?: string;
   notes?: string;
 }
 
@@ -107,6 +138,8 @@ export interface SessionRecord {
   topic: string;
   agentId: AgentId;
   modelId: string | null;
+  reasoningEffort: string | null;
+  thinkingEnabled: boolean;
   remoteSessionId: string | null;
   tutorMode: TutorMode;
   skillMap?: SkillMapSnapshot | null;
@@ -129,7 +162,15 @@ export interface MessageRecord {
 export type StreamEvent =
   | { type: 'connected'; sessionId: string; agentId: AgentId; status: AgentStatusState }
   | { type: 'status'; status: AgentStatusState; detail?: string }
-  | { type: 'session_info'; title?: string; remoteSessionId?: string; models?: AgentModelOption[]; currentModelId?: string }
+  | {
+      type: 'session_info';
+      title?: string;
+      remoteSessionId?: string;
+      models?: AgentModelOption[];
+      currentModelId?: string;
+      effortOptions?: AgentEffortOption[];
+      currentEffort?: string;
+    }
   | { type: 'turn_start'; messageId: string }
   | { type: 'turn_snapshot'; snapshot: ActiveTurnSnapshot }
   | { type: 'thinking_delta'; messageId: string; delta: string }
@@ -139,6 +180,7 @@ export type StreamEvent =
   | { type: 'approval_resolved'; approvalId: string; decision: string }
   | { type: 'usage'; usage: UsageInfo }
   | { type: 'skill_map'; skillMap: SkillMapSnapshot }
+  | { type: 'lab_setup'; plan: LabSetupPlan }
   | { type: 'turn_done'; messageId: string; stopReason?: string; message: MessageRecord }
   | { type: 'error'; message: string; recoverable?: boolean };
 

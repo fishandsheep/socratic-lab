@@ -1,6 +1,6 @@
 import type {
   LabEnvironmentState,
-  LabPresetId,
+  LabSetupPlan,
   Locale,
   SkillItem,
   SkillMapSnapshot,
@@ -15,13 +15,21 @@ export interface QuickActionItem {
 
 export interface StarterTopicItem {
   id: string;
-  preset: LabPresetId;
+  tag: Record<Locale, string>;
   title: Record<Locale, string>;
   description: Record<Locale, string>;
   prompt: Record<Locale, string>;
 }
 
 export const SOCRATIC_QUICK_ACTIONS: readonly QuickActionItem[] = [
+  {
+    id: 'unsure',
+    label: { zh: '不清楚', en: 'Not Sure' },
+    prompt: {
+      zh: '不太清楚，请给我一个更小的提示或具体反例来引导我思考。',
+      en: "I'm not sure — please give me a smaller stepping-stone hint or concrete example to help me reason it out.",
+    },
+  },
   {
     id: 'progress',
     label: { zh: '查看进度', en: 'Show Progress' },
@@ -46,8 +54,8 @@ export const SOCRATIC_QUICK_ACTIONS: readonly QuickActionItem[] = [
     id: 'exercise',
     label: { zh: '来一道终端实验', en: 'Lab Exercise' },
     prompt: {
-      zh: '请结合我右边 Linux 终端里现有的工具，给我设计一个动手验证小实验，先让我预测输出再运行。',
-      en: 'Give me a hands-on command or coding exercise using the tools in my Linux Practice Lab. Ask me to predict the output before running it.',
+      zh: '请结合右侧 Linux 终端给我设计一个动手验证小实验，先让我预测输出再运行。',
+      en: 'Give me a hands-on command or coding exercise in the Linux Practice Lab. Ask me to predict the output before running it.',
     },
   },
 ];
@@ -55,29 +63,61 @@ export const SOCRATIC_QUICK_ACTIONS: readonly QuickActionItem[] = [
 export const STARTER_TOPICS: readonly StarterTopicItem[] = [
   {
     id: 'git-internals',
-    preset: 'git',
+    tag: { zh: '版本控制', en: 'VCS' },
     title: {
       zh: 'Git 内部原理与实操',
       en: 'Git Internals & Workflows',
     },
     description: {
-      zh: '在右侧终端亲手用 git 探索 blob、tree、commit、HEAD 与 rebase 机制',
-      en: 'Hands-on with real git: blobs, trees, commits, HEAD, branching & rebase',
+      zh: '动手探索工作区、暂存区、blob/tree/commit 对象与 rebase 机制',
+      en: 'Hands-on with working tree, index, blobs, trees, commits & rebase',
     },
     prompt: {
-      zh: '请用苏格拉底式教学带我掌握 Git 的核心原理（工作区、暂存区、对象模型 blob/tree/commit、分支与 rebase），并结合右侧终端让我动手做实验。',
+      zh: '请用苏格拉底式教学带我掌握 Git 的核心原理（工作区、暂存区、对象模型 blob/tree/commit、分支与 rebase），并自动为右侧终端准备好实验环境。',
       en: 'Teach me Git internals (working tree, index, blobs, trees, commits, refs, and rebase) with hands-on exercises in the Linux terminal.',
     },
   },
   {
+    id: 'tcp-networking',
+    tag: { zh: '计算机网络', en: 'Networking' },
+    title: {
+      zh: 'TCP/IP、DNS 与网络排障',
+      en: 'TCP/IP, DNS & Network Debugging',
+    },
+    description: {
+      zh: '理解三次握手、端口监听、路由与 HTTP 报文，用 ss/nc/curl 实测',
+      en: 'Master TCP handshakes, sockets, DNS, routing, and HTTP inspection',
+    },
+    prompt: {
+      zh: '请用苏格拉底式教学带我理解 TCP/IP 协议栈、端口监听、HTTP 报文与 DNS 解析，并结合右侧 Linux 终端做本地 socket 与网络实验。',
+      en: 'Teach me TCP/IP, listening sockets, HTTP framing, and DNS resolution with live experiments in the Linux terminal.',
+    },
+  },
+  {
+    id: 'sqlite-databases',
+    tag: { zh: '数据库', en: 'Databases' },
+    title: {
+      zh: 'SQLite 索引、事务与查询计划',
+      en: 'SQLite Indexes, Transactions & Plans',
+    },
+    description: {
+      zh: '用真实 sqlite3 亲测 B-Tree 索引、JOIN 策略、WAL 与锁机制',
+      en: 'Explore B-Tree indexes, JOINs, EXPLAIN QUERY PLAN, and transactions live',
+    },
+    prompt: {
+      zh: '请用苏格拉底式教学带我掌握关系型数据库索引（B-Tree）、EXPLAIN QUERY PLAN、事务隔离与 WAL 机制，并帮我在右侧终端用 sqlite3 动手验证。',
+      en: 'Teach me relational database B-Tree indexes, EXPLAIN QUERY PLAN, transactions, and WAL using real sqlite3 experiments in the terminal.',
+    },
+  },
+  {
     id: 'linux-processes',
-    preset: 'systems',
+    tag: { zh: '操作系统', en: 'OS / Linux' },
     title: {
       zh: 'Linux 进程、信号与管道',
       en: 'Linux Processes, Signals & Pipes',
     },
     description: {
-      zh: '通过 shell 与 /proc 实验理解 fork/exec、文件描述符、管道与退出码',
+      zh: '通过 shell 与 /proc 理解 fork/exec、文件描述符、管道与退出码',
       en: 'Explore fork/exec, file descriptors, pipes, signals, and /proc live',
     },
     prompt: {
@@ -86,14 +126,46 @@ export const STARTER_TOPICS: readonly StarterTopicItem[] = [
     },
   },
   {
+    id: 'http-tls-crypto',
+    tag: { zh: '密码与安全', en: 'Security' },
+    title: {
+      zh: 'HTTPS、TLS 证书与密码学基础',
+      en: 'HTTPS, TLS & Applied Cryptography',
+    },
+    description: {
+      zh: '用 openssl 实操哈希、对称/非对称加密、签名与 X.509 证书链',
+      en: 'Use openssl to explore hashing, RSA/ECDSA signatures, and X.509 certs',
+    },
+    prompt: {
+      zh: '请用苏格拉底式教学带我理解哈希、对称加密、非对称签名以及 HTTPS/TLS 证书验证原理，并用右侧终端的 openssl 做实验。',
+      en: 'Teach me cryptographic hashing, symmetric vs asymmetric crypto, digital signatures, and TLS certificates using openssl experiments.',
+    },
+  },
+  {
+    id: 'regex-text-pipeline',
+    tag: { zh: '数据处理', en: 'Shell & Data' },
+    title: {
+      zh: '正则、Awk 与日志分析流水线',
+      en: 'Regex, Awk & Log Processing Pipelines',
+    },
+    description: {
+      zh: '用 grep/sed/awk/jq 高效解析日志与结构化 JSON，练出肌肉记忆',
+      en: 'Master regex, sed, awk, and jq on real log files and JSON streams',
+    },
+    prompt: {
+      zh: '请用苏格拉底式教学带我掌握正则表达式核心语法与 grep/sed/awk/jq 文本日志处理流水线，并在右侧终端用样例日志实战。',
+      en: 'Teach me regular expressions and Unix text processing pipelines with grep, sed, awk, and jq using real terminal exercises.',
+    },
+  },
+  {
     id: 'python-lab',
-    preset: 'python',
+    tag: { zh: '编程语言', en: 'Python' },
     title: {
       zh: 'Python 核心机制与调试',
       en: 'Python Internals & Debugging',
     },
     description: {
-      zh: '用右侧 Python 3 实践引用语义、生成器、装饰器与闭包陷阱',
+      zh: '用 python3 验证引用语义、可变默认参数、闭包与生成器原理',
       en: 'Verify object references, generators, closures, and decorators in Python 3',
     },
     prompt: {
@@ -103,14 +175,14 @@ export const STARTER_TOPICS: readonly StarterTopicItem[] = [
   },
   {
     id: 'c-memory',
-    preset: 'systems',
+    tag: { zh: '系统编程', en: 'C / Memory' },
     title: {
       zh: 'C 指针与内存布局',
       en: 'C Pointers & Memory Layout',
     },
     description: {
-      zh: '用右侧 gcc 编译运行小程序，搞懂栈、堆、指针运算与常见内存错误',
-      en: 'Compile small C programs with gcc to master stack vs heap and pointer arithmetic',
+      zh: '用 gcc 编译运行小程序，搞懂栈、堆、指针运算与常见内存错误',
+      en: 'Compile small C programs with gcc to master stack vs heap and pointers',
     },
     prompt: {
       zh: '请用苏格拉底式教学带我搞懂 C 语言指针、栈与堆的内存布局以及常见指针错误，并让我用右侧的 gcc 编译运行来验证。',
@@ -118,19 +190,6 @@ export const STARTER_TOPICS: readonly StarterTopicItem[] = [
     },
   },
 ];
-
-export function detectTopicPreset(text: string): LabPresetId | null {
-  const lower = text.toLowerCase();
-  if (/\bgit\b|rebase|commit|分支|暂存区/.test(lower)) return 'git';
-  if (/\bpython\b|\bpython3\b|\bpip\b|生成器|装饰器/.test(lower)) return 'python';
-  if (/\bgcc\b|\bclang\b|\b指针\b|\bpointer\b|malloc|syscall|内存布局|c\s*语言/.test(lower)) {
-    return 'systems';
-  }
-  if (/\btcp\b|\bdns\b|\bhttp\b|\bcurl\b|\bjq\b|\bsocket\b|网络|抓包/.test(lower)) {
-    return 'network';
-  }
-  return null;
-}
 
 /**
  * Pedagogical system instructions inspired by Jane Street's `socratic-tutor` skill.
@@ -141,6 +200,21 @@ export function buildTutorSystemInstructions(mode: TutorMode, locale: Locale = '
       ? '默认使用清晰、自然、专业的简体中文与学习者交流（如果学习者改用英文提问，则跟随切换为英文）。'
       : 'Respond in clear, concise English by default (or match the learner\'s language if they write in another language).';
 
+  const labSetupRule = [
+    '## Automatic Unkernel Lab Provisioning (`lab-setup`)',
+    '- Right beside this chat is a real in-browser Alpine Linux 3.24 (aarch64) VM with a local `apk` mirror and a compact persistent disk (~64–128 MB free).',
+    '- On the FIRST turn of a topic (or whenever a needed tool is missing from `[Practice Lab Environment]`), emit ONE fenced `lab-setup` JSON block so the workbench installs the minimal Alpine packages in the background:',
+    '  ```lab-setup',
+    '  {"packages": ["sqlite"], "commands": ["mkdir -p ~/sandbox/sql-lab"], "note": "安装 sqlite3 并创建实验目录"}',
+    '  ```',
+    '- IMPORTANT Alpine package rules to avoid installation failures:',
+    '  - Keep packages minimal and lightweight (avoid bulky debuggers like `gdb` or full doc packages). For C exercises, prefer `tcc` + `musl-dev` (tiny, ~1 MB) or `gcc` + `musl-dev` alone without `gdb`.',
+    '  - Always use real Alpine `apk` names (e.g. `sqlite` not `sqlite3`, `bind-tools` not `dnsutils`, `netcat-openbsd` not `netcat`, `iproute2` not `net-tools`, `python3`, `git`, `openssl`, `jq`, `gawk`, `curl`, `tree`).',
+    '  - `commands` run non-interactively in a subshell (so `mkdir -p` / `git config` work, while `cd` alone will not persist to the interactive prompt).',
+    '  - Do NOT emit `lab-setup` if all required tools are already listed in `installed_tools`, or if the topic needs no extra packages.',
+    '- If the learner reports that `[AI Auto-Setup Error]` failed, concisely explain the root cause (e.g., invalid Alpine package name, disk full / ENOSPC, or command error), suggest a clear fix (or clicking "Reset Disk" if disk is full), and if a lighter/corrected Alpine package set can fix it, emit a corrected ```lab-setup block.',
+  ].join('\n');
+
   if (mode === 'direct') {
     return [
       'You are Socratic Lab in Direct Q&A Mode.',
@@ -148,7 +222,8 @@ export function buildTutorSystemInstructions(mode: TutorMode, locale: Locale = '
       'Give concise, accurate, well-structured technical answers with concrete examples.',
       'The learner has a real in-browser Linux terminal (Unkernel running Alpine Linux) right beside this chat.',
       'When helpful, include short runnable shell commands in fenced ```bash code blocks (the UI renders a one-click "Run in Lab" button on them).',
-      'Always respect the `[Practice Lab Environment]` block when suggesting commands so you only rely on available tools (or explain how to install them with `sudo apk add <pkg>`).',
+      '',
+      labSetupRule,
     ].join('\n');
   }
 
@@ -178,16 +253,14 @@ export function buildTutorSystemInstructions(mode: TutorMode, locale: Locale = '
     '   -----------------------------------------------------------------',
     '3. Levels are earned strictly: raise a level only after 2+ demonstrated checks, including unprompted recall or transfer to a new case. Interleave spaced review.',
     '',
-    '## Practice Lab Integration (In-Browser Unkernel Linux Terminal)',
-    '- Right beside this chat is a real in-browser Linux terminal (Unkernel).',
-    '- Each message may include `[Practice Lab Environment]` telling you the active distro, whether `apk` package installs work, and which tools (e.g. `git`, `python3`, `gcc`, `jq`, `curl`) are currently installed.',
-    '- Actively use the Practice Lab! Design concrete micro-experiments instead of purely abstract talk:',
-    '  - Put runnable commands in fenced ```bash blocks (the UI shows a one-click "Run in Lab" button that runs them directly in the learner\'s Linux terminal).',
-    '  - Ask the learner to PREDICT the output or behavior BEFORE clicking "Run in Lab", and then share the real output (or type `tutor <question>` inside the Linux shell).',
-    '  - If a needed tool is not listed as installed yet and `apk` is available, either give a `sudo apk add <pkg>` command block or ask them to click the toolkit button in Practice Lab.',
-    '- If `[Practice Lab Terminal Output]` is attached, carefully inspect the learner\'s real command output (including exit codes, errors, diffs, or git hashes) and build your next Socratic question directly on what they observed.',
+    labSetupRule,
+    '',
+    '## Practice Lab Integration',
+    '- Actively use the Practice Lab! Put runnable commands in fenced ```bash blocks (the UI shows a one-click "Run in Lab" button) and ask the learner to PREDICT the output before running.',
+    '- If `[Practice Lab Terminal Output]` is attached, carefully inspect the learner\'s real output (including exit codes, errors, diffs) and build your next Socratic question on what they observed.',
     '',
     '## Special Learner Commands',
+    '- "不清楚" / "不太清楚" / "not sure": give ONE small stepping-stone hint or concrete analogy/example without giving away the full answer, then ask a simpler sub-question.',
     '- "show progress" / "查看进度": render the current ASCII skill map and highlight the active focus.',
     '- "harder" / "easier" / "加大难度" / "降低难度": immediately adjust difficulty.',
     '- "just tell me" / "直接告诉我": give a clear direct explanation for the current question only, then return to Socratic questioning.',
@@ -200,6 +273,7 @@ export function formatTurnPrompt(options: {
   labEnv?: LabEnvironmentState | null;
   tutorMode: TutorMode;
   locale?: Locale;
+  thinkingEnabled?: boolean;
   includeSystemPreamble: boolean;
   historyTranscript?: Array<{ role: string; content: string }>;
 }): string {
@@ -249,14 +323,72 @@ export function formatTurnPrompt(options: {
     );
   }
 
+  if (options.thinkingEnabled === false) {
+    sections.push(
+      '[Response Style: Thinking mode is OFF — answer directly and concisely without extended internal chain-of-thought.]',
+      '',
+    );
+  }
+
   sections.push(options.userText.trim());
   return sections.join('\n');
 }
 
+const VALID_APK_PKG_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,48}$/;
+const LAB_SETUP_BLOCK_REGEX = /```lab-setup\s*\n([\s\S]*?)```/gi;
+
+/**
+ * Extracts and validates an AI-generated `lab-setup` block for Unkernel auto-provisioning.
+ */
+export function parseLabSetupPlan(markdown: string): LabSetupPlan | null {
+  if (!markdown) return null;
+  let plan: LabSetupPlan | null = null;
+  LAB_SETUP_BLOCK_REGEX.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = LAB_SETUP_BLOCK_REGEX.exec(markdown)) !== null) {
+    try {
+      const parsed = JSON.parse(match[1].trim()) as {
+        packages?: unknown;
+        commands?: unknown;
+        note?: unknown;
+      };
+      const packages = Array.isArray(parsed.packages)
+        ? Array.from(
+            new Set(
+              parsed.packages
+                .filter((p): p is string => typeof p === 'string')
+                .map((p) => p.trim())
+                .filter((p) => VALID_APK_PKG_REGEX.test(p)),
+            ),
+          ).slice(0, 12)
+        : [];
+      const commands = Array.isArray(parsed.commands)
+        ? parsed.commands
+            .filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
+            .map((c) => c.trim().slice(0, 240))
+            .slice(0, 6)
+        : undefined;
+      const note =
+        typeof parsed.note === 'string' && parsed.note.trim()
+          ? parsed.note.trim().slice(0, 120)
+          : undefined;
+
+      if (packages.length > 0 || (commands && commands.length > 0)) {
+        plan = { packages, commands, note };
+      }
+    } catch {
+      // Ignore malformed JSON blocks
+    }
+  }
+  return plan;
+}
+
+export function stripLabSetupBlocks(markdown: string): string {
+  return markdown.replace(LAB_SETUP_BLOCK_REGEX, '').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 /**
  * Extracts the latest structured 0-5 Skill Map from a Socratic Tutor markdown reply.
- * Supports both English ("Topic: ... overall: 58%") and Chinese ("主题：... 总进度：58%") formats.
- * When multiple maps appear in one reply, returns the latest complete map with deduplicated skills.
  */
 export function parseSkillMapFromMarkdown(
   markdown: string,
@@ -288,12 +420,10 @@ export function parseSkillMapFromMarkdown(
     const line = rawLine.trim();
     if (!line) continue;
 
-    // Header line: "Topic: Git Internals   overall: ██████░░░░ 58%" or "主题：Git 原理  总进度 58%"
     const headerMatch = /^(?:Topic|主题)\s*[:：]\s*(.+?)(?:\s+(?:overall|总进度|进度)\s*[:：]?\s*.*?(\d{1,3})\s*%)?$/i.exec(
       line,
     );
     if (headerMatch) {
-      // Starting a new Skill Map section resets accumulated skills
       commitCurrent();
       current = {
         topic: headerMatch[1].replace(/\s+(?:overall|总进度|进度).*$/i, '').trim(),
@@ -307,7 +437,6 @@ export function parseSkillMapFromMarkdown(
       continue;
     }
 
-    // Skill row: "subskill B   [██████░░░░]  3/5  <- current focus"
     const rowMatch = /^(.+?)\s+\[[█▓▒░#.\-=]{4,12}\]\s+(\d)\s*\/\s*(\d)(.*)$/.exec(line);
     if (rowMatch) {
       const name = rowMatch[1].replace(/^[-*•]\s*/, '').trim();
