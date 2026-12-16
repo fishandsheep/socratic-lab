@@ -256,6 +256,8 @@ export function buildTutorSystemInstructions(mode: TutorMode, locale: Locale = '
     labSetupRule,
     '',
     '## Practice Lab Integration',
+    '- Each learning session has its own isolated working directory (`workspace_dir`, e.g. `~/labs/<session>`) inside the shared Alpine Linux VM (installed tools are shared across sessions, while files stay isolated per session).',
+    '- Keep experimental files inside the current workspace directory (use relative paths or `$PWD`) so sessions never overwrite each other.',
     '- Actively use the Practice Lab! Put runnable commands in fenced ```bash blocks (the UI shows a one-click "Run in Lab" button) and ask the learner to PREDICT the output before running.',
     '- If `[Practice Lab Terminal Output]` is attached, carefully inspect the learner\'s real output (including exit codes, errors, diffs) and build your next Socratic question on what they observed.',
     '',
@@ -306,9 +308,15 @@ export function formatTurnPrompt(options: {
       options.labEnv.installedTools.length > 0
         ? options.labEnv.installedTools.join(', ')
         : 'standard busybox/coreutils';
+    const wsPart = options.labEnv.workspaceDir
+      ? `, workspace_dir=${options.labEnv.workspaceDir}`
+      : '';
+    const diskPart = options.labEnv.diskFreeText
+      ? `, disk_free=${options.labEnv.diskFreeText}`
+      : '';
     sections.push(
       '[Practice Lab Environment]',
-      `distro=${options.labEnv.distro}, status=${options.labEnv.ready ? 'running' : 'booting'}, apk_mirror=${options.labEnv.apkMirrorReady ? 'available (sudo apk add works)' : 'offline'}, installed_tools=[${toolsText}]`,
+      `distro=${options.labEnv.distro}, status=${options.labEnv.ready ? 'running' : 'booting'}, apk_mirror=${options.labEnv.apkMirrorReady ? 'available (sudo apk add works)' : 'offline'}${wsPart}${diskPart}, installed_tools=[${toolsText}]`,
       '',
     );
   }
@@ -332,6 +340,19 @@ export function formatTurnPrompt(options: {
 
   sections.push(options.userText.trim());
   return sections.join('\n');
+}
+
+/**
+ * Computes a safe, deterministic per-session workspace folder inside the shared Linux VM.
+ */
+export function getSessionWorkspaceSlug(sessionId: string | null | undefined): string {
+  if (!sessionId) return 'scratch';
+  const cleaned = sessionId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 12);
+  return cleaned.length >= 4 ? cleaned : 'scratch';
+}
+
+export function getSessionWorkspaceDir(sessionId: string | null | undefined): string {
+  return `~/labs/${getSessionWorkspaceSlug(sessionId)}`;
 }
 
 const VALID_APK_PKG_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,48}$/;

@@ -33,6 +33,8 @@ export interface LabEnvironmentState {
   ready: boolean;
   installedTools: string[];
   apkMirrorReady: boolean;
+  workspaceDir?: string;
+  diskFreeText?: string;
 }
 
 export type AgentStatusState =

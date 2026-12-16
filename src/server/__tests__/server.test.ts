@@ -11,6 +11,8 @@ import { CodexAppServerAdapter } from '../agents/codex.js';
 import { LabDistroManager } from '../lab.js';
 import { createApp } from '../app.js';
 import {
+  formatTurnPrompt,
+  getSessionWorkspaceDir,
   parseLabSetupPlan,
   parseSkillMapFromMarkdown,
   stripLabSetupBlocks,
@@ -697,5 +699,31 @@ rl.on('line', (line) => {
 
     await orchestrator.dispose();
     store.close();
+  });
+
+  it('derives safe per-session ~/labs/<slug> workspace paths and includes them in Tutor prompts', () => {
+    assert.equal(
+      getSessionWorkspaceDir('38ca1a74-9855-4feb-8769-6b1b5d82f779'),
+      '~/labs/38ca1a74-985',
+    );
+    assert.equal(getSessionWorkspaceDir(null), '~/labs/scratch');
+    assert.equal(getSessionWorkspaceDir('../../etc/passwd'), '~/labs/etcpasswd');
+
+    const prompt = formatTurnPrompt({
+      userText: 'Start Git lab',
+      tutorMode: 'socratic',
+      locale: 'zh',
+      includeSystemPreamble: true,
+      labEnv: {
+        distro: 'alpine',
+        ready: true,
+        installedTools: ['git'],
+        apkMirrorReady: true,
+        workspaceDir: '~/labs/38ca1a74-985',
+        diskFreeText: '52M free (35% used)',
+      },
+    });
+    assert.ok(prompt.includes('workspace_dir=~/labs/38ca1a74-985'));
+    assert.ok(prompt.includes('disk_free=52M free (35% used)'));
   });
 });

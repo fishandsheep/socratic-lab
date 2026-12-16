@@ -186,7 +186,172 @@
   animation: stream-actions-fade 240ms cubic-bezier(0, 0, 0.2, 1) forwards;
 }
 
+/* ------------------------------------------------------------------ */
+/* Gray-white (light) theme: remaps the zinc scale + accent text tones */
+/* ------------------------------------------------------------------ */
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  /* Inverted neutral scale (950 = page, 900 = raised surface, 800 = hairline) */
+  --color-zinc-50: #09090b;
+  --color-zinc-100: #18181b;
+  --color-zinc-200: #27272a;
+  --color-zinc-300: #3f3f46;
+  --color-zinc-400: #52525b;
+  --color-zinc-500: #71717a;
+  --color-zinc-600: #a1a1aa;
+  --color-zinc-700: #d4d4d8;
+  --color-zinc-800: #e4e4e7;
+  --color-zinc-900: #ffffff;
+  --color-zinc-950: #f4f4f5;
+
+  /* Accent text tones darkened for contrast on light surfaces */
+  --color-amber-100: #78350f;
+  --color-amber-200: #92400e;
+  --color-amber-300: #b45309;
+  --color-amber-400: #d97706;
+  --color-amber-950: #fffbeb;
+  --color-emerald-100: #064e3b;
+  --color-emerald-200: #065f46;
+  --color-emerald-300: #047857;
+  --color-emerald-400: #059669;
+  --color-emerald-950: #ecfdf5;
+  --color-sky-100: #0c4a6e;
+  --color-sky-200: #075985;
+  --color-sky-300: #0369a1;
+  --color-sky-400: #0284c7;
+  --color-sky-950: #f0f9ff;
+  --color-violet-100: #4c1d95;
+  --color-violet-200: #5b21b6;
+  --color-violet-300: #6d28d9;
+  --color-violet-400: #7c3aed;
+  --color-violet-950: #f5f3ff;
+  --color-red-200: #991b1b;
+  --color-red-300: #b91c1c;
+  --color-red-400: #dc2626;
+  --color-red-950: #fef2f2;
+}
+
+:root[data-theme='light'],
+:root[data-theme='light'] body,
+:root[data-theme='light'] #root {
+  background-color: #f4f4f5;
+  color: #18181b;
+}
+
+:root[data-theme='light'] [class*='bg-[#0a0a0d]'] {
+  background-color: #ececee;
+}
+
+:root[data-theme='light'] [class*='bg-[#0b0b0e]'] {
+  background-color: #f7f7f8;
+}
+
+:root[data-theme='light'] [class*='bg-[#0d0d11]'] {
+  background-color: #fafafa;
+}
+
+:root[data-theme='light'] ::-webkit-scrollbar-thumb {
+  background: rgba(113, 113, 122, 0.35);
+}
+
+:root[data-theme='light'] .socratic-md {
+  color: #27272a;
+}
+
+:root[data-theme='light'] .socratic-md h1,
+:root[data-theme='light'] .socratic-md h2,
+:root[data-theme='light'] .socratic-md h3,
+:root[data-theme='light'] .socratic-md th {
+  color: #09090b;
+}
+
+:root[data-theme='light'] .socratic-md blockquote {
+  color: #3f3f46;
+  border-left-color: #d97706;
+}
+
+:root[data-theme='light'] .socratic-md th {
+  background: #ececee;
+}
+
+:root[data-theme='light'] .socratic-md th,
+:root[data-theme='light'] .socratic-md td {
+  border-color: #d4d4d8;
+}
+
+:root[data-theme='light'] .socratic-md :not(pre) > code {
+  background: #ececee;
+  border-color: #d4d4d8;
+  color: #b45309;
+}
+
+:root[data-theme='light'] .socratic-md pre {
+  background: #fafafa;
+}
+
+/* Light syntax highlighting (GitHub-light inspired) */
+:root[data-theme='light'] .hljs {
+  color: #24292e;
+  background: transparent;
+}
+:root[data-theme='light'] .hljs-comment,
+:root[data-theme='light'] .hljs-quote {
+  color: #6a737d;
+}
+:root[data-theme='light'] .hljs-keyword,
+:root[data-theme='light'] .hljs-selector-tag,
+:root[data-theme='light'] .hljs-type {
+  color: #d73a49;
+}
+:root[data-theme='light'] .hljs-string,
+:root[data-theme='light'] .hljs-regexp,
+:root[data-theme='light'] .hljs-addition {
+  color: #032f62;
+}
+:root[data-theme='light'] .hljs-number,
+:root[data-theme='light'] .hljs-literal,
+:root[data-theme='light'] .hljs-attr,
+:root[data-theme='light'] .hljs-attribute,
+:root[data-theme='light'] .hljs-variable,
+:root[data-theme='light'] .hljs-template-variable {
+  color: #005cc5;
+}
+:root[data-theme='light'] .hljs-title,
+:root[data-theme='light'] .hljs-section,
+:root[data-theme='light'] .hljs-function .hljs-title {
+  color: #6f42c1;
+}
+:root[data-theme='light'] .hljs-built_in,
+:root[data-theme='light'] .hljs-symbol,
+:root[data-theme='light'] .hljs-bullet,
+:root[data-theme='light'] .hljs-meta {
+  color: #e36209;
+}
+:root[data-theme='light'] .hljs-deletion {
+  color: #b31d28;
+}
+
+:root[data-theme='light'] .stream-shimmer-label {
+  background: linear-gradient(
+    90deg,
+    rgba(82, 82, 91, 0.6) 0%,
+    rgba(82, 82, 91, 0.6) 38%,
+    rgba(9, 9, 11, 0.98) 50%,
+    rgba(82, 82, 91, 0.6) 62%,
+    rgba(82, 82, 91, 0.6) 100%
+  );
+  background-size: 260% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  :root[data-theme='light'] .stream-shimmer-label {
+    background: none;
+    color: #52525b;
+  }
   .stream-shimmer-label {
     animation: none;
     background: none;

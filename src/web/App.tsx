@@ -3,6 +3,8 @@ import {
   Languages,
   Menu,
   MessageSquare,
+  Moon,
+  Sun,
   TerminalSquare,
 } from 'lucide-react';
 import type {
@@ -26,6 +28,7 @@ import type {
 } from '../shared/types.js';
 import { api, subscribeSessionEvents } from './api.js';
 import { getInitialLocale, MESSAGES, saveLocale } from './i18n.js';
+import { applyTheme, getInitialTheme, type ThemeMode } from './theme.js';
 import { buildMarkdownExport } from './utils/exportNotes.js';
 import { AuthGate } from './components/AuthGate.js';
 import { Sidebar } from './components/Sidebar.js';
@@ -79,6 +82,14 @@ export function App() {
   const [locale, setLocale] = useState<Locale>(getInitialLocale);
   const t = MESSAGES[locale];
 
+  const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
+  const handleToggleTheme = useCallback(() => {
+    setTheme((prev) => {
+      const next: ThemeMode = prev === 'dark' ? 'light' : 'dark';
+      applyTheme(next);
+      return next;
+    });
+  }, []);
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
   const [agents, setAgents] = useState<AgentDescriptor[]>([]);
   const [probingAgentId, setProbingAgentId] = useState<AgentId | null>(null);
@@ -633,6 +644,7 @@ export function App() {
   async function handleDeleteSession(id: string) {
     try {
       await api.deleteSession(id);
+      void terminalRef.current?.removeSessionWorkspace(id);
       const remaining = sessionsRef.current.filter((s) => s.id !== id);
       setSessions((prev) => prev.filter((s) => s.id !== id));
       if (activeSessionIdRef.current === id) {
@@ -906,6 +918,14 @@ export function App() {
         <div className="flex items-center gap-1.5">
           <button
             type="button"
+            onClick={handleToggleTheme}
+            aria-label={theme === 'dark' ? t.switchToLightTheme : t.switchToDarkTheme}
+            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
+          >
+            {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+          </button>
+          <button
+            type="button"
             onClick={handleToggleLocale}
             className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
           >
@@ -1000,6 +1020,8 @@ export function App() {
           <TutorPane
             locale={locale}
             onToggleLocale={handleToggleLocale}
+            theme={theme}
+            onToggleTheme={handleToggleTheme}
             session={activeSession}
             activeAgentId={effectiveAgentId}
             activeModelId={effectiveModelId}
@@ -1101,6 +1123,7 @@ export function App() {
           <TerminalLab
             ref={terminalRef}
             locale={locale}
+            sessionId={activeSessionId}
             visible={mobileTab === 'terminal' || desktopLabOpen}
             onShareOutput={handleShareTerminalOutput}
             onGuestAskTutor={handleGuestAskTutor}

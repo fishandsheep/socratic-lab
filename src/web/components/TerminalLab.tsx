@@ -36,14 +36,20 @@ import type {
   LabSetupResult,
   Locale,
 } from '../../shared/types.js';
+import {
+  getSessionWorkspaceDir,
+  getSessionWorkspaceSlug,
+} from '../../shared/socratic.js';
 import { api } from '../api.js';
 import { MESSAGES } from '../i18n.js';
+import { XTERM_THEMES } from '../theme.js';
 
 export type LabDistroChoice = 'alpine' | 'base';
 
 export interface TerminalLabHandle {
   runCommand: (command: string) => Promise<void>;
   provisionPlan: (plan: LabSetupPlan) => Promise<LabSetupResult>;
+  removeSessionWorkspace: (sessionId: string) => Promise<void>;
   resetDisk: () => Promise<void>;
   getRecentOutput: () => string;
   getEnvironment: () => LabEnvironmentState;
@@ -52,6 +58,7 @@ export interface TerminalLabHandle {
 
 interface TerminalLabProps {
   locale: Locale;
+  sessionId: string | null;
   visible: boolean;
   onShareOutput: (output: string) => void;
   onGuestAskTutor: (question: string, terminalOutput: string) => void;
@@ -106,6 +113,7 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
   function TerminalLab(
     {
       locale,
+      sessionId,
       visible,
       onShareOutput,
       onGuestAskTutor,
@@ -128,15 +136,19 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
       Promise.resolve({ ok: true, plan: { packages: [] } }),
     );
     const localeRef = useRef(locale);
+    const sessionIdRef = useRef<string | null>(sessionId);
+    const lastWorkspaceSlugRef = useRef<string | null>(null);
     const onGuestAskTutorRef = useRef(onGuestAskTutor);
     const envRef = useRef<LabEnvironmentState>({
       distro: 'alpine',
       ready: false,
       installedTools: [],
       apkMirrorReady: false,
+      workspaceDir: getSessionWorkspaceDir(sessionId),
     });
 
     localeRef.current = locale;
+    sessionIdRef.current = sessionId;
     onGuestAskTutorRef.current = onGuestAskTutor;
 
     const [distro, setDistro] = useState<LabDistroChoice>('alpine');
@@ -145,6 +157,7 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
     const [supportReport, setSupportReport] = useState<SupportReport | null>(null);
     const [errorDetail, setErrorDetail] = useState<string | null>(null);
     const [installedTools, setInstalledTools] = useState<string[]>([]);
+    const [diskFree, setDiskFree] = useState<{ avail: string; usedPct: number } | null>(null);
     const [isProvisioning, setIsProvisioning] = useState(false);
     const [distroMenuOpen, setDistroMenuOpen] = useState(false);
     const distroMenuRef = useRef<HTMLDivElement | null>(null);
@@ -205,6 +218,59 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
       return lines.slice(-90).join('\n').trim();
     }, []);
 
+    const probeDiskFree = useCallback(
+      async (vm: KernelHandle): Promise<void> => {
+        try {
+          const res = await vm.exec('sh', ['-c', 'df -h /home 2>/dev/null || df -h /'], {
+            timeout: 5000,
+          });
+          const lines = res.stdout
+            .split('\n')
+            .map((l) => l.trim())
+            .filter(Boolean);
+          const dataLine = lines[lines.length - 1] || '';
+          const parts = dataLine.split(/\s+/);
+          // BusyBox/Alpine df -h columns: Filesystem Size Used Available Use% Mounted
+          if (parts.length >= 5) {
+            const avail = parts[3];
+            const pctMatch = /(\d+)%/.exec(parts[4]);
+            const usedPct = pctMatch ? Number(pctMatch[1]) : 0;
+            setDiskFree({ avail, usedPct });
+            publishEnv({ diskFreeText: `${avail} free (${usedPct}% used)` });
+          }
+        } catch {
+          // ignore
+        }
+      },
+      [publishEnv],
+    );
+
+    const syncSessionWorkspace = useCallback(
+      async (vm: KernelHandle, targetSessionId: string | null, announce = true) => {
+        const slug = getSessionWorkspaceSlug(targetSessionId);
+        const dir = getSessionWorkspaceDir(targetSessionId);
+        try {
+          await vm.exec('sh', ['-c', `mkdir -p "$HOME/labs/${slug}"`], { timeout: 5000 });
+        } catch {
+          // ignore
+        }
+        publishEnv({ workspaceDir: dir });
+        if (lastWorkspaceSlugRef.current !== slug) {
+          const hadPrev = lastWorkspaceSlugRef.current !== null;
+          lastWorkspaceSlugRef.current = slug;
+          if (announce && hadPrev) {
+            termRef.current?.writeln(
+              `\r\n\x1b[90m─── ${
+                localeRef.current === 'zh' ? '已切换会话工作区' : 'Workspace'
+              }: ${dir} ───\x1b[0m`,
+            );
+          }
+          vm.write(`cd "$HOME/labs/${slug}"\n`);
+        }
+      },
+      [publishEnv],
+    );
+
     const probeInstalledTools = useCallback(
       async (vm: KernelHandle): Promise<string[]> => {
         try {
@@ -236,21 +302,24 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
         fontFamily:
           'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
         theme: {
-          background: '#0b0b0e',
-          foreground: '#e4e4e7',
-          cursor: '#f59e0b',
-          selectionBackground: 'rgba(245, 158, 11, 0.25)',
-          black: '#18181b',
-          brightBlack: '#52525b',
-          red: '#f87171',
-          green: '#34d399',
-          yellow: '#fbbf24',
-          blue: '#60a5fa',
-          magenta: '#c084fc',
-          cyan: '#22d3ee',
-          white: '#f4f4f5',
+          ...XTERM_THEMES[
+            document.documentElement.getAttribute('data-theme') === 'light'
+              ? 'light'
+              : 'dark'
+          ],
         },
         scrollback: 2500,
+      });
+
+      // Live-switch the terminal palette when the app theme toggles
+      const themeObserver = new MutationObserver(() => {
+        const mode =
+          document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+        term.options.theme = { ...XTERM_THEMES[mode] };
+      });
+      themeObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['data-theme'],
       });
 
       const fit = new FitAddon();
@@ -288,6 +357,7 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
       observer.observe(el);
 
       return () => {
+        themeObserver.disconnect();
         observer.disconnect();
         dataDisp.dispose();
         resizeDisp.dispose();
@@ -553,11 +623,15 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
             }
 
             const existingTools = await probeInstalledTools(vm);
+            await probeDiskFree(vm);
+            lastWorkspaceSlugRef.current = null;
+            await syncSessionWorkspace(vm, sessionIdRef.current, false);
             publishEnv({
               distro: 'alpine',
               ready: true,
               installedTools: existingTools,
               apkMirrorReady: mirrorOk,
+              workspaceDir: getSessionWorkspaceDir(sessionIdRef.current),
             });
             setBootState('ready');
             setStatusNote(
@@ -569,11 +643,15 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
             );
           } else {
             const tools = await probeInstalledTools(vm);
+            await probeDiskFree(vm);
+            lastWorkspaceSlugRef.current = null;
+            await syncSessionWorkspace(vm, sessionIdRef.current, false);
             publishEnv({
               distro: 'base',
               ready: true,
               installedTools: tools,
               apkMirrorReady: false,
+              workspaceDir: getSessionWorkspaceDir(sessionIdRef.current),
             });
             setBootState('ready');
             setStatusNote(
@@ -595,11 +673,23 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
         appendCapturedBytes,
         getRecentOutput,
         onOutputLineCountChange,
+        probeDiskFree,
         probeInstalledTools,
         publishEnv,
         stopKernel,
+        syncSessionWorkspace,
       ],
     );
+
+    // Switch isolated workspace folder automatically when active session changes (no VM reboot!)
+    useEffect(() => {
+      const vm = kernelRef.current;
+      const dir = getSessionWorkspaceDir(sessionId);
+      publishEnv({ workspaceDir: dir });
+      if (vm && bootState === 'ready') {
+        void syncSessionWorkspace(vm, sessionId, true);
+      }
+    }, [sessionId, bootState, publishEnv, syncSessionWorkspace]);
 
     // Auto-boot Alpine Linux on mount (fast boot; no forced package install until AI asks)
     useEffect(() => {
@@ -658,7 +748,11 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
           );
 
           try {
-            const parts: string[] = [];
+            const slug = getSessionWorkspaceSlug(sessionIdRef.current);
+            const parts: string[] = [
+              `mkdir -p "$HOME/labs/${slug}"`,
+              `cd "$HOME/labs/${slug}"`,
+            ];
             if (validPkgs.length > 0) {
               parts.push(
                 'printf "http://dl-cdn.alpinelinux.org/alpine/v3.24/main\\nhttp://dl-cdn.alpinelinux.org/alpine/v3.24/community\\n" | sudo tee /etc/apk/repositories >/dev/null',
@@ -705,6 +799,7 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
 
             await vm.sync().catch(() => {});
             const found = await probeInstalledTools(vm);
+            await probeDiskFree(vm);
 
             termRef.current?.writeln(
               `\x1b[32m[AI Auto-Setup] ${
@@ -753,7 +848,23 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
         provisioningQueueRef.current = queued;
         return queued;
       },
-      [bootKernel, distro, probeInstalledTools],
+      [bootKernel, distro, probeDiskFree, probeInstalledTools],
+    );
+
+    const removeSessionWorkspace = useCallback(
+      async (targetSessionId: string) => {
+        const vm = kernelRef.current;
+        const slug = getSessionWorkspaceSlug(targetSessionId);
+        if (!vm || slug === 'scratch') return;
+        try {
+          await vm.exec('sh', ['-c', `rm -rf "$HOME/labs/${slug}"`], { timeout: 8000 });
+          await vm.sync({ timeout: 2000 }).catch(() => {});
+          await probeDiskFree(vm);
+        } catch {
+          // Non-fatal cleanup error
+        }
+      },
+      [probeDiskFree],
     );
 
     const handleResetDisk = useCallback(async () => {
@@ -789,6 +900,7 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
           termRef.current?.focus();
         },
         provisionPlan,
+        removeSessionWorkspace,
         resetDisk: handleResetDisk,
         getRecentOutput,
         getEnvironment: () => envRef.current,
@@ -796,7 +908,14 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
           termRef.current?.focus();
         },
       }),
-      [bootKernel, distro, getRecentOutput, handleResetDisk, provisionPlan],
+      [
+        bootKernel,
+        distro,
+        getRecentOutput,
+        handleResetDisk,
+        provisionPlan,
+        removeSessionWorkspace,
+      ],
     );
 
     function handleClear() {
@@ -809,7 +928,10 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
     function handleFreshSandbox() {
       const vm = kernelRef.current;
       if (!vm) return;
-      vm.write('rm -rf ~/sandbox && mkdir -p ~/sandbox && cd ~/sandbox && pwd\n');
+      const slug = getSessionWorkspaceSlug(sessionIdRef.current);
+      vm.write(
+        `rm -rf "$HOME/labs/${slug}" && mkdir -p "$HOME/labs/${slug}" && cd "$HOME/labs/${slug}" && pwd\n`,
+      );
       termRef.current?.focus();
     }
 
@@ -977,15 +1099,33 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
           </div>
         </div>
 
-        {/* Status / Diagnostics bar */}
+        {/* Status / Diagnostics bar with isolated workspace & live disk free meter */}
         <div className="flex h-7 shrink-0 items-center justify-between gap-2 border-b border-zinc-900/90 bg-[#0b0b0e] px-3.5 text-[11px] text-zinc-500">
           <div className="flex min-w-0 items-center gap-1.5">
             <Cpu className="h-3 w-3 shrink-0 text-zinc-600" />
             <span className="truncate">{statusNote}</span>
           </div>
-          <span className="shrink-0 font-mono text-[10px] text-zinc-600">
-            {installedTools.length > 0 ? `${installedTools.length} tools · ` : ''}aarch64
-          </span>
+          <div className="flex shrink-0 items-center gap-2 font-mono text-[10px]">
+            <span
+              className="hidden text-zinc-500 sm:inline"
+              title={getSessionWorkspaceDir(sessionId)}
+            >
+              {getSessionWorkspaceDir(sessionId)}
+            </span>
+            {diskFree && (
+              <span
+                className={
+                  diskFree.usedPct >= 85 ? 'text-amber-400' : 'text-zinc-500'
+                }
+                title={`Disk ${diskFree.usedPct}% used`}
+              >
+                {diskFree.avail} free
+              </span>
+            )}
+            <span className="text-zinc-600">
+              {installedTools.length > 0 ? `${installedTools.length} tools` : 'aarch64'}
+            </span>
+          </div>
         </div>
 
         {/* Unsupported / Error banner */}

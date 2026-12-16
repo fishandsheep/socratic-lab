@@ -11,12 +11,14 @@ import {
   Download,
   Languages,
   Loader2,
+  Moon,
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
   RotateCcw,
   SendToBack,
   Sparkles,
+  Sun,
   Terminal,
   Wrench,
   X,
@@ -38,6 +40,7 @@ import type {
 } from '../../shared/types.js';
 import { SOCRATIC_QUICK_ACTIONS, STARTER_TOPICS } from '../../shared/socratic.js';
 import { MESSAGES } from '../i18n.js';
+import type { ThemeMode } from '../theme.js';
 import { SURFACE_UNITS } from '../streaming/config.js';
 import { usePrefersReducedMotion } from '../streaming/rafHub.js';
 import { StreamText } from '../streaming/StreamText.js';
@@ -67,6 +70,8 @@ export interface LabSetupBannerState {
 interface TutorPaneProps {
   locale: Locale;
   onToggleLocale: () => void;
+  theme: ThemeMode;
+  onToggleTheme: () => void;
   session: SessionRecord | null;
   activeAgentId: AgentId;
   activeModelId: string | null;
@@ -293,6 +298,8 @@ export function TutorPane(props: TutorPaneProps) {
   const {
     locale,
     onToggleLocale,
+    theme,
+    onToggleTheme,
     session,
     activeAgentId,
     activeModelId,
@@ -455,6 +462,16 @@ export function TutorPane(props: TutorPaneProps) {
               <Download className="h-3.5 w-3.5" />
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            title={theme === 'dark' ? t.switchToLightTheme : t.switchToDarkTheme}
+            aria-label={theme === 'dark' ? t.switchToLightTheme : t.switchToDarkTheme}
+            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-zinc-500 transition hover:bg-zinc-900 hover:text-zinc-200"
+          >
+            {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+          </button>
 
           <button
             type="button"
