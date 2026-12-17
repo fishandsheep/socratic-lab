@@ -33,30 +33,32 @@ export function AuthGate({ note, locale, onToggleLocale, onAuthenticated }: Auth
   }
 
   return (
-    <div className="flex h-full w-full items-center justify-center bg-zinc-950 p-4">
-      <div className="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-900/80 p-6 shadow-2xl backdrop-blur">
+    <div className="flex h-full w-full items-center justify-center bg-[var(--bg-canvas)] p-4">
+      <div className="ui-modal-card w-full max-w-md rounded-2xl bg-[var(--bg-elevated)] p-6 shadow-2xl ring-1 ring-[var(--hairline-strong)]">
         <div className="mb-5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-800 bg-zinc-950 text-zinc-200">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent-ink)]">
               <Lock className="h-4 w-4" />
             </div>
             <div>
-              <h1 className="text-lg font-semibold text-zinc-100">{t.authTitle}</h1>
-              <p className="text-xs text-zinc-400">{t.authSubtitle}</p>
+              <h1 className="text-lg font-semibold tracking-tight text-[var(--ink-primary)]">
+                {t.authTitle}
+              </h1>
+              <p className="text-xs text-[var(--ink-muted)]">{t.authSubtitle}</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onToggleLocale}
-            className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-300 hover:bg-zinc-800"
+            className="ui-press inline-flex items-center gap-1 rounded-lg bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--ink-primary)]"
           >
             <Languages className="h-3.5 w-3.5" />
             {locale === 'zh' ? 'EN' : '中文'}
           </button>
         </div>
 
-        <div className="mb-5 rounded-xl border border-zinc-800 bg-zinc-950/70 p-3 text-xs leading-relaxed text-zinc-400">
-          <div className="mb-1 flex items-center gap-1.5 font-medium text-emerald-400">
+        <div className="mb-5 rounded-xl bg-[var(--bg-surface)] p-3.5 text-xs leading-relaxed text-[var(--ink-secondary)]">
+          <div className="mb-1 flex items-center gap-1.5 font-semibold text-[var(--status-ok-ink)]">
             <ShieldCheck className="h-3.5 w-3.5" />
             {t.authProtectedTitle}
           </div>
@@ -67,12 +69,12 @@ export function AuthGate({ note, locale, onToggleLocale, onAuthenticated }: Auth
           <div>
             <label
               htmlFor="access-token"
-              className="mb-1.5 block text-xs font-medium text-zinc-300"
+              className="mb-1.5 block text-xs font-medium text-[var(--ink-primary)]"
             >
               {t.authTokenLabel}
             </label>
             <div className="relative">
-              <KeyRound className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+              <KeyRound className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]" />
               <input
                 id="access-token"
                 type="password"
@@ -80,13 +82,13 @@ export function AuthGate({ note, locale, onToggleLocale, onAuthenticated }: Auth
                 value={token}
                 onChange={(e) => setToken(e.target.value)}
                 placeholder={t.authTokenPlaceholder}
-                className="w-full rounded-xl border border-zinc-800 bg-zinc-950 py-2.5 pr-3 pl-9 text-sm text-zinc-100 placeholder-zinc-600 outline-none focus:border-zinc-600 focus:ring-2 focus:ring-zinc-700/30"
+                className="w-full rounded-xl bg-[var(--bg-surface)] py-2.5 pr-3 pl-9 text-base text-[var(--ink-primary)] outline-none ring-1 ring-transparent transition focus:ring-[var(--accent-ring)] lg:text-sm"
               />
             </div>
           </div>
 
           {error && (
-            <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+            <div className="rounded-xl bg-[var(--status-err-bg)] px-3.5 py-2 text-xs leading-relaxed text-[var(--status-err-ink)]">
               {error}
             </div>
           )}
@@ -94,7 +96,7 @@ export function AuthGate({ note, locale, onToggleLocale, onAuthenticated }: Auth
           <button
             type="submit"
             disabled={submitting || !token.trim()}
-            className="w-full rounded-xl bg-zinc-100 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition hover:bg-white disabled:cursor-not-allowed disabled:opacity-40"
+            className="ui-press w-full rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-[var(--accent-on-solid)] hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-40"
           >
             {submitting ? t.authVerifying : t.authUnlock}
           </button>

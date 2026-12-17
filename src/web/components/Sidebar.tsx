@@ -29,11 +29,25 @@ interface SidebarProps {
   onCloseMobile?: () => void;
 }
 
-const AGENT_META: Record<AgentId, { label: string; dot: string; text: string }> = {
-  antigravity: { label: 'agy', dot: 'bg-sky-400', text: 'text-sky-300/90' },
-  opencode: { label: 'opencode', dot: 'bg-emerald-400', text: 'text-emerald-300/90' },
-  codex: { label: 'codex', dot: 'bg-violet-400', text: 'text-violet-300/90' },
+const AGENT_META: Record<AgentId, { label: string; dot: string }> = {
+  antigravity: { label: 'agy', dot: 'bg-sky-400' },
+  opencode: { label: 'opencode', dot: 'bg-[var(--status-ok)]' },
+  codex: { label: 'codex', dot: 'bg-violet-400' },
 };
+
+/**
+ * Strips repetitive Socratic starter-prompt prefixes for scannable sidebar display
+ * while preserving the underlying persisted title for editing/storage.
+ */
+export function formatSessionDisplayTitle(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .replace(
+      /^(?:请用苏格拉底式教学(?:带我)?(?:深入)?(?:掌握|理解|搞懂|学习)\s*|Teach me\s+)/i,
+      '',
+    );
+  return cleaned || raw;
+}
 
 export function Sidebar({
   locale,
@@ -109,14 +123,14 @@ export function Sidebar({
   });
 
   return (
-    <aside className="flex h-full w-full flex-col border-r border-zinc-800/70 bg-[#0a0a0d]">
+    <aside className="flex h-full w-full flex-col border-r border-[var(--hairline)] bg-[var(--bg-pane)]">
       {/* Aligned h-12 Header */}
-      <div className="flex h-12 shrink-0 items-center justify-between border-b border-zinc-800/70 px-3.5">
-        <div className="flex min-w-0 items-center gap-2">
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-200">
+      <div className="flex h-12 shrink-0 items-center justify-between px-3.5">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent-ink)]">
             <BookOpen className="h-3.5 w-3.5" />
           </div>
-          <span className="truncate text-[13px] font-semibold tracking-tight text-zinc-100">
+          <span className="truncate text-[13.5px] font-semibold tracking-tight text-[var(--ink-primary)]">
             {t.appName}
           </span>
         </div>
@@ -125,7 +139,7 @@ export function Sidebar({
             <button
               type="button"
               onClick={onCollapseDesktop}
-              className="hidden h-7 w-7 items-center justify-center rounded-lg text-zinc-500 transition hover:bg-zinc-900 hover:text-zinc-200 lg:inline-flex"
+              className="ui-press hidden h-7 w-7 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)] lg:inline-flex"
               title={t.collapseSidebar}
               aria-label={t.collapseSidebar}
             >
@@ -136,7 +150,7 @@ export function Sidebar({
             <button
               type="button"
               onClick={onCloseMobile}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-900 hover:text-zinc-200 lg:hidden"
+              className="ui-press inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)] lg:hidden"
               aria-label="Close sidebar"
             >
               <X className="h-4 w-4" />
@@ -145,25 +159,25 @@ export function Sidebar({
         </div>
       </div>
 
-      {/* Subtle New Session + Search */}
-      <div className="space-y-2 p-3">
+      {/* New Session + Search (Clear primary CTA vs quiet search field) */}
+      <div className="space-y-2 px-3 pt-1 pb-3">
         <button
           type="button"
           onClick={onCreate}
-          className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900/90 px-3 py-2 text-xs font-medium text-zinc-100 transition hover:border-zinc-700 hover:bg-zinc-800/90"
+          className="ui-press flex w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-soft)] px-3 py-2 text-[13px] font-semibold text-[var(--accent-ink)] hover:bg-[var(--accent-soft-hover)]"
         >
-          <Plus className="h-3.5 w-3.5 text-zinc-300" />
+          <Plus className="h-4 w-4" />
           <span>{t.newSession}</span>
         </button>
 
         <div className="relative">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-600" />
+          <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t.searchHistory}
-            className="w-full rounded-xl border border-transparent bg-zinc-900/50 py-1.5 pr-2.5 pl-8 text-xs text-zinc-200 placeholder-zinc-600 outline-none transition focus:border-zinc-800 focus:bg-zinc-900/90"
+            className="w-full rounded-xl bg-[var(--bg-canvas)]/70 py-1.5 pr-3 pl-8.5 text-xs text-[var(--ink-primary)] outline-none ring-1 ring-[var(--hairline)] transition focus:bg-[var(--bg-canvas)] focus:ring-[var(--accent-ring)]"
           />
         </div>
       </div>
@@ -171,7 +185,7 @@ export function Sidebar({
       {/* Session List */}
       <div className="flex-1 overflow-y-auto px-2 pb-3">
         {filtered.length === 0 ? (
-          <div className="px-4 py-10 text-center text-xs leading-relaxed text-zinc-600">
+          <div className="px-4 py-10 text-center text-xs leading-relaxed text-[var(--ink-muted)]">
             {sessions.length === 0 ? t.noSessionsYet : t.noMatchingSessions}
           </div>
         ) : (
@@ -187,7 +201,7 @@ export function Sidebar({
                   {isEditing ? (
                     <form
                       onSubmit={(e) => submitEdit(e, session.id)}
-                      className="flex items-center gap-1 rounded-xl border border-zinc-700 bg-zinc-900 p-2"
+                      className="flex items-center gap-1 rounded-xl bg-[var(--bg-surface-active)] p-2"
                     >
                       <input
                         autoFocus
@@ -197,11 +211,11 @@ export function Sidebar({
                         onKeyDown={(e) => {
                           if (e.key === 'Escape') setEditingId(null);
                         }}
-                        className="min-w-0 flex-1 bg-transparent text-xs text-zinc-100 outline-none"
+                        className="min-w-0 flex-1 bg-transparent text-[13px] text-[var(--ink-primary)] outline-none"
                       />
                       <button
                         type="submit"
-                        className="rounded-md p-1 text-emerald-400 hover:bg-zinc-800"
+                        className="ui-press rounded-md p-1 text-[var(--status-ok-ink)] hover:bg-[var(--bg-surface)]"
                         title={t.renameSession}
                       >
                         <Check className="h-3.5 w-3.5" />
@@ -209,7 +223,7 @@ export function Sidebar({
                       <button
                         type="button"
                         onClick={() => setEditingId(null)}
-                        className="rounded-md p-1 text-zinc-400 hover:bg-zinc-800"
+                        className="ui-press rounded-md p-1 text-[var(--ink-muted)] hover:bg-[var(--bg-surface)]"
                         title={t.cancel}
                       >
                         <X className="h-3.5 w-3.5" />
@@ -224,46 +238,55 @@ export function Sidebar({
                           setPendingDeleteSession(null);
                           onSelect(session.id);
                         }}
-                        className={`w-full rounded-xl px-3 py-2.5 text-left transition disabled:opacity-40 ${
+                        className={`ui-press relative w-full rounded-xl px-3 py-2.5 text-left disabled:opacity-40 ${
                           active
-                            ? 'border border-zinc-800/90 bg-zinc-900/90 text-zinc-100'
-                            : 'border border-transparent text-zinc-400 hover:bg-zinc-900/45 hover:text-zinc-200'
+                            ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)]'
+                            : 'bg-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-surface)]/55'
                         }`}
                       >
-                        <div className="truncate pr-11 text-xs font-medium text-zinc-200">
-                          {session.title}
+                        {active && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute top-2.5 bottom-2.5 left-0 w-[3px] rounded-r-full bg-[var(--accent)]"
+                          />
+                        )}
+                        <div
+                          className="truncate pr-12 text-[13px] font-medium leading-snug text-[var(--ink-primary)]"
+                          title={session.title}
+                        >
+                          {formatSessionDisplayTitle(session.title)}
                         </div>
-                        <div className="mt-1.5 flex items-center gap-1.5 text-[10px]">
-                          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-mono">
+                        <div className="mt-1.5 flex items-center gap-1.5 text-xs text-[var(--ink-muted)]">
+                          <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap tabular-nums-mono">
                             <span className={`h-1.5 w-1.5 rounded-full ${agentMeta.dot}`} />
-                            <span className={agentMeta.text}>{agentMeta.label}</span>
+                            <span>{agentMeta.label}</span>
                           </span>
-                          <span className="shrink-0 text-zinc-700">·</span>
-                          <span className="shrink-0 whitespace-nowrap text-zinc-500">
+                          <span aria-hidden="true">·</span>
+                          <span className="shrink-0 whitespace-nowrap">
                             {session.tutorMode === 'socratic' ? t.socraticMode : t.directMode}
                           </span>
-                          <span className="ml-auto shrink-0 whitespace-nowrap text-zinc-600">
+                          <span className="ml-auto shrink-0 whitespace-nowrap tabular-nums">
                             {formatRelativeTime(session.updatedAt)}
                           </span>
                         </div>
                         {session.skillMap && (
                           <div className="mt-2 flex items-center gap-2">
-                            <div className="h-1 flex-1 overflow-hidden rounded-full bg-zinc-800/80">
+                            <div className="h-1 flex-1 overflow-hidden rounded-full bg-[var(--bg-surface-active)]">
                               <div
-                                className="h-full rounded-full bg-emerald-400/75 transition-all"
+                                className="h-full rounded-full bg-[var(--accent)] transition-all duration-300"
                                 style={{
                                   width: `${Math.min(100, Math.max(0, session.skillMap.overallPercent))}%`,
                                 }}
                               />
                             </div>
-                            <span className="shrink-0 whitespace-nowrap font-mono text-[10px] leading-none text-zinc-400">
+                            <span className="shrink-0 whitespace-nowrap tabular-nums-mono text-xs leading-none text-[var(--ink-muted)]">
                               {session.skillMap.overallPercent}%
                             </span>
                           </div>
                         )}
                       </button>
 
-                      <div className="absolute top-2 right-1.5 flex items-center gap-0.5 opacity-100 transition lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100">
+                      <div className="absolute top-2 right-1.5 flex items-center gap-0.5 opacity-100 transition-opacity duration-150 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100">
                         <button
                           type="button"
                           onClick={(e) => {
@@ -271,9 +294,10 @@ export function Sidebar({
                             startEdit(session);
                           }}
                           title={t.renameSession}
-                          className="rounded-md p-1 text-zinc-500 transition hover:bg-zinc-800 hover:text-zinc-200"
+                          aria-label={t.renameSession}
+                          className="ui-press rounded-md p-1 text-[var(--ink-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--ink-primary)]"
                         >
-                          <Pencil className="h-3 w-3" />
+                          <Pencil className="h-3.5 w-3.5" />
                         </button>
                         <button
                           type="button"
@@ -282,9 +306,10 @@ export function Sidebar({
                             setPendingDeleteSession(session);
                           }}
                           title={t.deleteSession}
-                          className="rounded-md p-1 text-zinc-500 transition hover:bg-red-500/15 hover:text-red-300"
+                          aria-label={t.deleteSession}
+                          className="ui-press rounded-md p-1 text-[var(--ink-muted)] hover:bg-[var(--status-err-bg)] hover:text-[var(--status-err-ink)]"
                         >
-                          <Trash2 className="h-3 w-3" />
+                          <Trash2 className="h-3.5 w-3.5" />
                         </button>
                       </div>
                     </>
@@ -296,53 +321,53 @@ export function Sidebar({
         )}
       </div>
 
-      {/* Whisper-quiet Footer */}
-      <div className="flex h-9 shrink-0 items-center justify-between border-t border-zinc-800/60 px-3.5 text-[11px] text-zinc-600">
+      {/* Clean Footer */}
+      <div className="flex h-9 shrink-0 items-center justify-between border-t border-[var(--hairline)] px-3.5 text-xs text-[var(--ink-muted)]">
         <div className="flex items-center gap-1.5">
-          <Shield className="h-3 w-3 text-emerald-500/80" />
+          <Shield className="h-3.5 w-3.5 text-[var(--status-ok-ink)]" />
           <span>{t.sqliteStorage}</span>
         </div>
         {authRequired && (
           <button
             type="button"
             onClick={onLogout}
-            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-zinc-500 transition hover:bg-zinc-900 hover:text-zinc-200"
+            className="ui-press inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)]"
             title={t.lock}
           >
-            <LogOut className="h-3 w-3" />
+            <LogOut className="h-3.5 w-3.5" />
             <span>{t.lock}</span>
           </button>
         )}
       </div>
 
-      {/* Clean centered delete confirmation modal */}
+      {/* Delete Confirmation Modal */}
       {pendingDeleteSession && (
         <div
           role="dialog"
           aria-modal="true"
           aria-labelledby="delete-session-dialog-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+          className="ui-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
           onClick={() => setPendingDeleteSession(null)}
         >
           <div
-            className="w-full max-w-sm rounded-2xl border border-zinc-800 bg-zinc-950/95 p-5 shadow-2xl"
+            className="ui-modal-card w-full max-w-sm rounded-2xl bg-[var(--bg-elevated)] p-5 shadow-2xl ring-1 ring-[var(--hairline-strong)]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start gap-3">
-              <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-red-500/25 bg-red-500/10 text-red-400">
+              <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--status-err-bg)] text-[var(--status-err-ink)]">
                 <AlertTriangle className="h-4 w-4" />
               </div>
               <div className="min-w-0 flex-1">
                 <h3
                   id="delete-session-dialog-title"
-                  className="text-sm font-semibold text-zinc-100"
+                  className="text-sm font-semibold text-[var(--ink-primary)]"
                 >
                   {t.deleteModalTitle}
                 </h3>
-                <p className="mt-1 truncate rounded-lg border border-zinc-800/80 bg-zinc-900/70 px-2.5 py-1.5 text-xs text-zinc-300">
+                <p className="mt-1.5 truncate rounded-lg bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--ink-primary)]">
                   {pendingDeleteSession.title}
                 </p>
-                <p className="mt-2 text-xs leading-relaxed text-zinc-400">
+                <p className="mt-2 text-xs leading-relaxed text-[var(--ink-secondary)]">
                   {t.deleteModalDesc}
                 </p>
               </div>
@@ -351,14 +376,14 @@ export function Sidebar({
               <button
                 type="button"
                 onClick={() => setPendingDeleteSession(null)}
-                className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-300 transition hover:bg-zinc-800 hover:text-zinc-100"
+                className="ui-press rounded-lg bg-[var(--bg-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-surface-hover)]"
               >
                 {t.cancel}
               </button>
               <button
                 type="button"
                 onClick={() => void confirmDelete(pendingDeleteSession.id)}
-                className="rounded-lg bg-red-500/90 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-red-500"
+                className="ui-press rounded-lg bg-[var(--status-err)] px-3.5 py-1.5 text-xs font-semibold text-white hover:brightness-110"
               >
                 {t.confirmDelete}
               </button>

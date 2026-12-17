@@ -13,9 +13,9 @@ import {
   Check,
   ChevronDown,
   Cpu,
-  DatabaseBackup,
   Eraser,
-  FolderSync,
+  FolderX,
+  HardDrive,
   Loader2,
   Play,
   RotateCcw,
@@ -954,24 +954,24 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
             : 'bg-zinc-500';
 
     return (
-      <section className="flex h-full w-full flex-col bg-[#0b0b0e]">
+      <section className="flex h-full w-full flex-col bg-[var(--bg-terminal)]">
         {/* Aligned h-12 Single-Row Lab Header */}
-        <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-zinc-800/70 bg-zinc-950/95 px-3.5">
+        <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--hairline)] bg-[var(--bg-pane)] px-3.5">
           <div className="flex min-w-0 items-center gap-2">
-            <TerminalSquare className="h-4 w-4 shrink-0 text-emerald-400/90" />
-            <span className="truncate text-[13px] font-semibold tracking-tight text-zinc-100">
+            <TerminalSquare className="h-4 w-4 shrink-0 text-[var(--status-ok-ink)]" />
+            <span className="shrink-0 whitespace-nowrap text-[13.5px] font-semibold tracking-tight text-[var(--ink-primary)]">
               {t.labTitle}
             </span>
             <span
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-zinc-800/80 bg-zinc-900/70 px-2 py-0.5 text-[10px] text-zinc-400"
+              className="inline-flex shrink-0 items-center gap-1.5 text-xs text-[var(--ink-secondary)] 2xl:rounded-full 2xl:bg-[var(--bg-surface)] 2xl:px-2 2xl:py-0.5"
               title={statusNote}
             >
               {isProvisioning ? (
-                <Loader2 className="h-2.5 w-2.5 animate-spin text-amber-400" />
+                <Loader2 className="h-3 w-3 animate-spin text-[var(--status-warn-ink)]" />
               ) : (
-                <span className={`h-1.5 w-1.5 rounded-full ${statusDotColor}`} />
+                <span className={`h-2 w-2 rounded-full ${statusDotColor}`} />
               )}
-              <span className="hidden xl:inline">
+              <span className="hidden 2xl:inline">
                 {isProvisioning || bootState === 'provisioning'
                   ? t.labProvisioning
                   : bootState === 'ready'
@@ -988,24 +988,24 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
               </span>
             </span>
 
-            {/* Custom Sleek Distro Popover Pill (no native <select>) */}
+            {/* Custom Sleek Distro Popover Pill */}
             <div ref={distroMenuRef} className="relative">
               <button
                 type="button"
                 onClick={() => setDistroMenuOpen((v) => !v)}
                 aria-expanded={distroMenuOpen}
                 aria-label="Linux distro"
-                className="inline-flex h-7 items-center gap-1 rounded-lg border border-zinc-800/80 bg-zinc-900/70 px-2 text-[11px] font-medium text-zinc-300 transition hover:border-zinc-700 hover:text-zinc-100"
+                className="ui-press inline-flex h-7 items-center gap-1 rounded-lg bg-[var(--bg-surface)] px-2 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-surface-hover)]"
               >
                 <span>{distro === 'alpine' ? 'Alpine' : 'Base'}</span>
                 <ChevronDown
-                  className={`h-3 w-3 text-zinc-500 transition-transform ${
+                  className={`h-3.5 w-3.5 text-[var(--ink-muted)] transition-transform duration-200 ${
                     distroMenuOpen ? 'rotate-180' : ''
                   }`}
                 />
               </button>
               {distroMenuOpen && (
-                <div className="absolute top-full left-0 z-40 mt-1.5 w-56 rounded-xl border border-zinc-800 bg-zinc-950/98 p-1.5 shadow-2xl backdrop-blur-md">
+                <div className="ui-popover-down absolute top-full left-0 z-40 mt-1.5 w-60 rounded-xl bg-[var(--bg-elevated)] p-1.5 shadow-2xl ring-1 ring-[var(--hairline-strong)]">
                   {(
                     [
                       { id: 'alpine' as const, name: 'Alpine Linux', desc: t.distroAlpine },
@@ -1021,17 +1021,17 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
                           setDistroMenuOpen(false);
                           if (item.id !== distro) handleDistroChange(item.id);
                         }}
-                        className={`flex w-full items-start justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition ${
+                        className={`ui-press flex w-full items-start justify-between gap-2 rounded-lg px-2.5 py-2 text-left ${
                           active
-                            ? 'bg-emerald-500/12 text-emerald-100'
-                            : 'text-zinc-300 hover:bg-zinc-900'
+                            ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)]'
+                            : 'text-[var(--ink-primary)] hover:bg-[var(--bg-surface)]'
                         }`}
                       >
                         <div className="min-w-0">
-                          <div className="text-xs font-medium">{item.name}</div>
-                          <div className="mt-0.5 text-[10px] text-zinc-500">{item.desc}</div>
+                          <div className="text-xs font-semibold">{item.name}</div>
+                          <div className="mt-0.5 text-xs text-[var(--ink-muted)]">{item.desc}</div>
                         </div>
-                        {active && <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />}
+                        {active && <Check className="mt-0.5 h-3.5 w-3.5 shrink-0" />}
                       </button>
                     );
                   })}
@@ -1040,18 +1040,19 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
             </div>
           </div>
 
-          {/* Quiet Ghost Icon Group + Subtle Send to Tutor Pill */}
+          {/* Quiet Ghost Icon Group + Send to Tutor Pill */}
           <div className="flex shrink-0 items-center gap-0.5">
             <button
               type="button"
               onClick={() => void bootKernel(distro)}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-zinc-500 transition hover:bg-zinc-900 hover:text-zinc-200"
+              className="ui-press inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)]"
               title={bootState === 'ready' ? t.reboot : t.boot}
+              aria-label={bootState === 'ready' ? t.reboot : t.boot}
             >
               {bootState === 'ready' ? (
                 <RotateCcw className="h-3.5 w-3.5" />
               ) : (
-                <Play className="h-3.5 w-3.5 text-emerald-400" />
+                <Play className="h-3.5 w-3.5 text-[var(--status-ok-ink)]" />
               )}
             </button>
 
@@ -1059,55 +1060,58 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
               type="button"
               disabled={bootState !== 'ready'}
               onClick={handleFreshSandbox}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-zinc-500 transition hover:bg-zinc-900 hover:text-zinc-200 disabled:opacity-40"
+              className="ui-press inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)] disabled:opacity-40"
               title={t.freshSandboxTitle}
+              aria-label={t.freshSandboxTitle}
             >
-              <FolderSync className="h-3.5 w-3.5" />
+              <FolderX className="h-3.5 w-3.5" />
             </button>
 
             {distro === 'alpine' && (
               <button
                 type="button"
                 onClick={() => void handleResetDisk()}
-                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-zinc-500 transition hover:bg-zinc-900 hover:text-zinc-200"
+                className="ui-press inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)]"
                 title={t.resetDiskTitle}
+                aria-label={t.resetDiskTitle}
               >
-                <DatabaseBackup className="h-3.5 w-3.5" />
+                <HardDrive className="h-3.5 w-3.5" />
               </button>
             )}
 
             <button
               type="button"
               onClick={handleClear}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-zinc-500 transition hover:bg-zinc-900 hover:text-zinc-200"
+              className="ui-press inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)]"
               title={t.clear}
+              aria-label={t.clear}
             >
               <Eraser className="h-3.5 w-3.5" />
             </button>
 
-            <div className="mx-1 h-4 w-px bg-zinc-800/80" />
+            <div className="mx-1 h-4 w-px bg-[var(--hairline)]" />
 
             <button
               type="button"
               onClick={() => onShareOutput(getRecentOutput())}
-              className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900/90 px-2.5 text-[11px] font-medium text-zinc-200 transition hover:border-zinc-700 hover:bg-zinc-800"
+              className="ui-press inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-surface-hover)]"
               title={t.sendToTutorTitle}
             >
-              <SendToBack className="h-3 w-3 text-zinc-400" />
+              <SendToBack className="h-3.5 w-3.5 text-[var(--accent-ink)]" />
               <span>{t.sendToTutor}</span>
             </button>
           </div>
         </div>
 
         {/* Status / Diagnostics bar with isolated workspace & live disk free meter */}
-        <div className="flex h-7 shrink-0 items-center justify-between gap-2 border-b border-zinc-900/90 bg-[#0b0b0e] px-3.5 text-[11px] text-zinc-500">
+        <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-[var(--hairline)] bg-[var(--bg-terminal)] px-3.5 text-xs text-[var(--ink-muted)]">
           <div className="flex min-w-0 items-center gap-1.5">
-            <Cpu className="h-3 w-3 shrink-0 text-zinc-600" />
+            <Cpu className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
             <span className="truncate">{statusNote}</span>
           </div>
-          <div className="flex shrink-0 items-center gap-2 font-mono text-[10px]">
+          <div className="flex shrink-0 items-center gap-2.5 tabular-nums-mono text-xs">
             <span
-              className="hidden text-zinc-500 sm:inline"
+              className="hidden text-[var(--ink-secondary)] sm:inline"
               title={getSessionWorkspaceDir(sessionId)}
             >
               {getSessionWorkspaceDir(sessionId)}
@@ -1115,14 +1119,14 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
             {diskFree && (
               <span
                 className={
-                  diskFree.usedPct >= 85 ? 'text-amber-400' : 'text-zinc-500'
+                  diskFree.usedPct >= 85 ? 'text-[var(--status-warn-ink)]' : 'text-[var(--ink-muted)]'
                 }
                 title={`Disk ${diskFree.usedPct}% used`}
               >
                 {diskFree.avail} free
               </span>
             )}
-            <span className="text-zinc-600">
+            <span className="text-[var(--ink-muted)]">
               {installedTools.length > 0 ? `${installedTools.length} tools` : 'aarch64'}
             </span>
           </div>
@@ -1130,14 +1134,14 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
 
         {/* Unsupported / Error banner */}
         {(bootState === 'unsupported' || errorDetail) && (
-          <div className="border-b border-red-500/30 bg-red-950/30 px-3.5 py-2.5 text-xs text-red-200">
+          <div className="border-b border-[var(--hairline)] bg-[var(--status-err-bg)] px-3.5 py-2.5 text-xs leading-relaxed text-[var(--status-err-ink)]">
             <div className="flex items-start gap-2">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
               <div className="space-y-1">
                 {bootState === 'unsupported' && supportReport ? (
                   <>
-                    <div className="font-medium">{t.labUnsupportedTitle}</div>
-                    <div className="text-[11px] text-red-300/90">
+                    <div className="font-semibold">{t.labUnsupportedTitle}</div>
+                    <div>
                       {supportReport.problems.join('; ')}. {t.labUnsupportedHint}
                     </div>
                   </>
@@ -1152,9 +1156,16 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
         {/* xterm.js mount point */}
         <div ref={containerRef} className="min-h-0 flex-1 overflow-hidden" />
 
-        {/* Guest `tutor` command hint footer (aligned h-9 with Sidebar footer) */}
-        <div className="flex h-9 shrink-0 items-center border-t border-zinc-800/60 bg-[#0a0a0d] px-3.5 text-[10px] text-zinc-600">
-          <span className="truncate">{t.labHint}</span>
+        {/* Guest `tutor` command hint footer (aligned h-9 with Sidebar footer, formatted code pills) */}
+        <div className="flex h-9 shrink-0 items-center gap-1.5 overflow-hidden border-t border-[var(--hairline)] bg-[var(--bg-pane)] px-3.5 text-xs text-[var(--ink-muted)]">
+          <span className="shrink-0">{locale === 'zh' ? '快捷命令' : 'CLI'}</span>
+          <code className="shrink-0 rounded bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono text-xs text-[var(--ink-primary)]">
+            {locale === 'zh' ? 'tutor 问题' : 'tutor <q>'}
+          </code>
+          <span className="shrink-0 text-[var(--ink-muted)]">·</span>
+          <code className="shrink-0 rounded bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono text-xs text-[var(--ink-primary)]">
+            {locale === 'zh' ? '命令 | tutor' : 'cmd | tutor'}
+          </code>
         </div>
       </section>
     );

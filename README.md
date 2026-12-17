@@ -28,11 +28,17 @@ Browser (React + Vite + xterm.js + Unkernel Wasm Linux)
 - **In-browser Unkernel Practice Lab**: Boots a real Linux 7.x kernel directly in the browser tab via WebAssembly JSPI.
   - Defaults to **Alpine Linux (~4 MB, cached once on local host)** with an **IndexedDB persistent disk** so installed packages and practice repos survive page refreshes (automatically falls back to offline Base Linux if the host has no internet on first boot).
   - Local caching Alpine APK mirror proxy (`/api/lab/apk/*`, strictly allowlisted to `dl-cdn.alpinelinux.org/alpine/*`) wired through Unkernel's `fetchRoutes`, so `sudo apk add ...` works locally and over mobile HTTPS tunnels without external Wisp proxies.
-  - Auto-provisions the **Git toolkit (`git`, `bash`, `tree`)** on first Alpine boot, plus one-click toolkit buttons for **Python 3**, **C / Systems (`gcc`, `musl-dev`, `make`)**, and **Net / CLI (`jq`, `bind-tools`, `netcat`, `iproute2`)**.
+  - **AI-Driven Auto-Provisioning (`lab-setup`) & Per-Session Isolation**: Each session runs in its own isolated `~/labs/<session>` directory while sharing installed Alpine packages across sessions; the Tutor emits minimal `lab-setup` plans on demand, with isolated background repair diagnostics if setup fails.
+- **Interactive Visual Concept Engine (` ```visual ` DSL)**:
+  - **Compact Declarative Diagrams**: Supports `graph` (auto-laid-out `lr`/`tb`/`grid`/`ring` + swimlane groups, draggable nodes, step-by-step animated packets and cumulative node patches), `sequence` (playable protocol timelines with live actor state badges), and `chart` (live formula-driven line/bar charts powered by the safe expression evaluator in `src/shared/visualExpr.ts` with interactive sliders, toggles, and selectors).
+  - **Resilient Parsing & Streaming**: `normalizeMarkdownFences` splits inline-glued code fences without disturbing prose mentions; `stabilizeStreamingMarkdown` renders a compact `visual-loading` skeleton during streaming; `parseVisualSpec` tolerates LLM JSON glitches including comments, trailing commas, field aliases, and unbalanced closing delimiters (`repairJsonDelimiters`).
+  - **Visual ↔ Tutor Loop**: Click any node, edge, or step to inspect details and click **Ask Tutor about this** to probe deeper, or trigger a diagram directly from the composer.
+- **Precision Developer UI & Dual Theme (`Graphite Ink` / `Crisp Paper`)**:
+  - **Surfaces over Borders**: Borderless editorial Markdown stream for tutor replies, micro-luminance surface hierarchy, AA-verified contrast (`≥ 12px` metadata, `15px / 1.68` prose, `tabular-nums` telemetry), and synchronized dark/light xterm.js terminal palettes accented with **Warm Socratic Amber** (`#f59e0b` dark / `#b45309` light).
+  - **Tactile & Non-Blocking Feedback**: Gliding segmented switches (`SegmentedControl`), tactile press states, directional popovers/modals, non-blocking action toasts (`ToastHost`) for copy/export/terminal-sync, and full `prefers-reduced-motion` support.
 - **Deep Two-Way Tutor ↔ Terminal Loop**:
-  - **Chinese / English UI & Pedagogy Toggle (`中 / EN`)**: Full interface, starter topics, quick chips, and Socratic Tutor default language switch in one click.
-  - **Environment-Aware Tutor**: Every turn shares `[Practice Lab Environment]` (distro, installed tools, `apk` status) and auto-attaches recent terminal output.
-  - **Topic → Toolkit Sync**: Picking a topic (e.g., Git / Python / C) automatically prepares or suggests the matching toolkit in Unkernel.
+  - **Chinese / English UI & Pedagogy Toggle (`中 / EN`)**: Full interface, starter topics, quick actions, and Socratic Tutor default language switch in one click.
+  - **Environment-Aware Tutor**: Every turn shares `[Practice Lab Environment]` (distro, installed tools, workspace path, disk free space, `apk` status) and can auto-attach recent terminal output.
   - **Run in Lab → Send Result Loop**: Every shell code block has a **Run in Lab** button, followed by a one-click banner to send the resulting terminal output back to the Tutor.
   - **In-Linux `tutor` Command**: Registered via Unkernel host commands (`/run/kw/bin/tutor`), allowing learners to run `tutor <question>` or `git log --oneline | tutor <question>` straight from Linux.
 
@@ -48,6 +54,7 @@ Browser (React + Vite + xterm.js + Unkernel Wasm Linux)
 | Unkernel Browser Linux + xterm.js | **Verified in Chromium 159** | Booted Linux 7.3.8+ aarch64 in headless Chromium (`Unkernel Live`, zero console errors) and executed Linux commands (`uname -a`, `echo hello \| wc -c`) |
 | Tool Approval Flow | **Verified via tests** | Interactive approval card + `/api/sessions/:id/approvals/:approvalId` verified in backend & Codex protocol tests |
 | Remote Access Auth Gate | **Verified** | Proxied/remote requests blocked with `401`, unlocked via timing-safe token → `HttpOnly` cookie |
+| Interactive Visual Engine & Dual-Theme UI | **Verified** | 24 automated tests (`visual.test.ts`, `streaming.test.ts`, `server.test.ts`) + real Chromium desktop (`1440×900` dark/light) & mobile (`390×844`) visual & contrast checks |
 
 ## Quick Start
 
@@ -118,7 +125,7 @@ Open the generated `https://*.trycloudflare.com` (or your named tunnel domain) o
 # 1. Typecheck both frontend & backend
 npm run typecheck
 
-# 2. Run automated backend, auth, SQLite, approval & Codex protocol tests
+# 2. Run automated backend, streaming, visual DSL, auth, SQLite & Codex protocol tests
 npm test
 
 # 3. Build web SPA + server

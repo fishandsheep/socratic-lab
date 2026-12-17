@@ -49,6 +49,12 @@ import { MarkdownMessage } from './MarkdownMessage.js';
 import { ApprovalCard } from './ApprovalCard.js';
 import { SkillMapBar } from './SkillMapBar.js';
 import { ComposerBar } from './ComposerBar.js';
+import { SegmentedControl } from './SegmentedControl.js';
+import { formatSessionDisplayTitle } from './Sidebar.js';
+import { showToast } from './ToastHost.js';
+
+// Play welcome grid stagger only on the first entry, never replay on re-renders or navigation back
+let hasPlayedWelcomeEntry = false;
 
 export interface StreamingDraft {
   messageId: string;
@@ -114,6 +120,8 @@ interface TutorPaneProps {
   onCancelTurn: () => void;
   onResolveApproval: (approvalId: string, optionId: string) => Promise<void>;
   onRunInTerminal: (command: string) => void;
+  onAskTutorFromVisual: (prompt: string) => void;
+  onQuickVisualize: () => void;
   onExportNotes: () => void;
   onDismissError: () => void;
   desktopSidebarOpen: boolean;
@@ -140,18 +148,18 @@ function ThinkingBlock({
   if (!thinking.trim()) return null;
 
   return (
-    <div className="mb-2.5 rounded-xl border border-zinc-800/90 bg-zinc-900/50">
+    <div className="mb-3 overflow-hidden rounded-xl bg-[var(--bg-surface)]/80">
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[11px] font-medium text-zinc-400 hover:text-zinc-200"
+        className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--ink-primary)]"
       >
-        {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-        <Brain className="h-3.5 w-3.5 text-amber-400/80" />
+        {open ? <ChevronDown className="h-3.5 w-3.5 text-[var(--ink-muted)]" /> : <ChevronRight className="h-3.5 w-3.5 text-[var(--ink-muted)]" />}
+        <Brain className="h-3.5 w-3.5 text-[var(--accent-ink)]" />
         <span>{streaming && !isDone ? t.thinkingActive : t.reasoningTrace}</span>
       </button>
       {open && (
-        <div className="max-h-48 overflow-y-auto border-t border-zinc-800/70 px-3 py-2 font-mono text-[11px] whitespace-pre-wrap text-zinc-400">
+        <div className="max-h-52 overflow-y-auto border-t border-[var(--hairline)] px-3.5 py-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap text-[var(--ink-secondary)]">
           {streaming ? (
             <StreamText
               text={thinking}
@@ -180,51 +188,55 @@ function ToolCallsList({
   if (!toolCalls || toolCalls.length === 0) return null;
 
   return (
-    <div className="mb-2.5 space-y-1.5">
+    <div className="mb-3 space-y-1.5">
       {toolCalls.map((tc) => {
         const expanded = expandedId === tc.id;
         const isActiveTool = tc.status === 'running' || tc.status === 'pending';
         return (
           <div
             key={tc.id}
-            className="overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900/60 text-xs"
+            className="overflow-hidden rounded-xl bg-[var(--bg-surface)]/80 text-xs"
           >
             <button
               type="button"
               onClick={() => setExpandedId(expanded ? null : tc.id)}
-              className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left hover:bg-zinc-900"
+              className="flex w-full items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-[var(--bg-surface-hover)]"
             >
               {isActiveTool ? (
                 <Loader2
-                  className={`h-3.5 w-3.5 shrink-0 text-amber-400 ${
+                  className={`h-3.5 w-3.5 shrink-0 text-[var(--accent-ink)] ${
                     reducedMotion ? '' : 'animate-spin'
                   }`}
                 />
               ) : tc.status === 'completed' ? (
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--status-ok-ink)]" />
               ) : (
-                <XCircle className="h-3.5 w-3.5 shrink-0 text-red-400" />
+                <XCircle className="h-3.5 w-3.5 shrink-0 text-[var(--status-err-ink)]" />
               )}
-              <Wrench className="h-3 w-3 shrink-0 text-zinc-500" />
-              <span className="truncate font-mono text-[11px] text-zinc-200">{tc.title}</span>
-              <span className="ml-auto shrink-0 rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400">
+              <Wrench className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
+              <span className="truncate font-mono text-xs text-[var(--ink-primary)]">{tc.title}</span>
+              <span className="ml-auto shrink-0 rounded-md bg-[var(--bg-canvas)]/70 px-2 py-0.5 text-xs text-[var(--ink-secondary)]">
                 {tc.status}
               </span>
             </button>
             {expanded && (tc.input || tc.output) && (
-              <div className="space-y-1.5 border-t border-zinc-800 bg-zinc-950/70 p-2.5 font-mono text-[11px]">
+              <div className="space-y-2 border-t border-[var(--hairline)] bg-[var(--bg-code)] p-3 font-mono text-xs leading-relaxed">
                 {tc.input && (
                   <div>
-                    <div className="mb-0.5 text-[10px] uppercase text-zinc-500">Input</div>
-                    <pre className="max-h-32 overflow-auto whitespace-pre-wrap text-zinc-300">
+                    <div className="mb-1 text-xs font-medium uppercase tracking-wide text-[var(--ink-muted)]">
+                      Input
+                    </div>
+                    <pre className="max-h-32 overflow-auto whitespace-pre-wrap text-[var(--ink-primary)]">
                       {tc.input}
                     </pre>
                   </div>
                 )}
                 {tc.output && (
                   <div>
-                    <div className="mb-0.5 text-[10px] uppercase text-zinc-500">Output</div>
-                    <pre className="max-h-36 overflow-auto whitespace-pre-wrap text-zinc-400">
+                    <div className="mb-1 text-xs font-medium uppercase tracking-wide text-[var(--ink-muted)]">
+                      Output
+                    </div>
+                    <pre className="max-h-36 overflow-auto whitespace-pre-wrap text-[var(--ink-secondary)]">
                       {streaming ? (
                         <StreamText
                           text={tc.output}
@@ -264,29 +276,37 @@ function SettledMessageActions({
     try {
       await navigator.clipboard.writeText(content);
       setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
+      showToast(
+        locale === 'zh' ? '已复制导师回复到剪贴板' : 'Copied tutor reply to clipboard',
+        'success',
+      );
+      setTimeout(() => setCopied(false), 1600);
     } catch {
       // Clipboard may be unavailable
     }
   }
 
   return (
-    <div className="stream-actions-fade mt-1.5 flex items-center gap-1.5 pl-1">
+    <div className="stream-actions-fade mt-2.5 flex items-center gap-1">
       <button
         type="button"
         onClick={() => void handleCopy()}
-        className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] text-zinc-500 transition hover:bg-zinc-900 hover:text-zinc-200"
+        className={`ui-press inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium ${
+          copied
+            ? 'bg-[var(--status-ok-bg)] text-[var(--status-ok-ink)]'
+            : 'text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)]'
+        }`}
       >
-        {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+        {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
         <span>{copied ? t.copied : t.copy}</span>
       </button>
       {canRetry && (
         <button
           type="button"
           onClick={onRetry}
-          className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] text-zinc-500 transition hover:bg-zinc-900 hover:text-zinc-200"
+          className="ui-press inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)]"
         >
-          <RotateCcw className="h-3 w-3" />
+          <RotateCcw className="h-3.5 w-3.5" />
           <span>{t.retry}</span>
         </button>
       )}
@@ -342,6 +362,8 @@ export function TutorPane(props: TutorPaneProps) {
     onCancelTurn,
     onResolveApproval,
     onRunInTerminal,
+    onAskTutorFromVisual,
+    onQuickVisualize,
     onExportNotes,
     onDismissError,
     desktopSidebarOpen,
@@ -356,6 +378,18 @@ export function TutorPane(props: TutorPaneProps) {
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const isAtBottomRef = useRef(true);
   const [showJumpLatest, setShowJumpLatest] = useState(false);
+  const [dismissedNotInstalledAgent, setDismissedNotInstalledAgent] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDismissedNotInstalledAgent(null);
+  }, [activeAgentId]);
+
+  const shouldAnimateWelcome = useRef(!hasPlayedWelcomeEntry).current;
+  useEffect(() => {
+    if (messages.length === 0 && !streaming) {
+      hasPlayedWelcomeEntry = true;
+    }
+  }, [messages.length, streaming]);
 
   const handleScroll = useCallback(() => {
     const el = scrollContainerRef.current;
@@ -389,14 +423,14 @@ export function TutorPane(props: TutorPaneProps) {
     .find((m) => m.role === 'assistant')?.id;
 
   return (
-    <main className="relative flex h-full min-w-0 flex-1 flex-col bg-zinc-950">
+    <main className="relative flex h-full min-w-0 flex-1 flex-col bg-[var(--bg-canvas)]">
       {/* Screen reader polite announcement on turn completion */}
       <div className="sr-only" aria-live="polite" aria-atomic="true">
         {liveAnnouncement}
       </div>
 
-      {/* Aligned h-12 Minimal Top Bar */}
-      <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-zinc-800/70 bg-zinc-950/95 px-4">
+      {/* Single-Line Instrument Top Bar */}
+      <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[var(--hairline)] bg-[var(--bg-canvas)] px-4">
         <div className="flex min-w-0 items-center gap-2">
           {!desktopSidebarOpen && (
             <button
@@ -404,62 +438,66 @@ export function TutorPane(props: TutorPaneProps) {
               onClick={onToggleDesktopSidebar}
               title={t.showSidebar}
               aria-label={t.showSidebar}
-              className="hidden h-7 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-zinc-400 transition hover:bg-zinc-900 hover:text-zinc-100 lg:inline-flex"
+              className="ui-press hidden h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)] lg:inline-flex"
             >
               <PanelLeftOpen className="h-4 w-4" />
               <span>{t.appName}</span>
             </button>
           )}
-          {session && (
-            <div className="truncate text-[13px] font-medium text-zinc-300">
-              {session.title}
+          {session ? (
+            <div
+              className="truncate text-[13.5px] font-medium tracking-tight text-[var(--ink-primary)]"
+              title={session.title}
+            >
+              {formatSessionDisplayTitle(session.title)}
+            </div>
+          ) : (
+            <div className="truncate text-[13.5px] font-medium tracking-tight text-[var(--ink-muted)]">
+              {t.newSession}
             </div>
           )}
         </div>
 
-        {/* Calm Segmented Mode Toggle + Whisper Ghost Icon Actions */}
-        <div className="flex shrink-0 items-center gap-1">
-          <div className="flex items-center rounded-xl border border-zinc-800/80 bg-zinc-900/70 p-0.5 text-[11px]">
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={() => onChangeTutorMode('socratic')}
-              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition ${
-                activeTutorMode === 'socratic'
-                  ? 'bg-zinc-800 text-zinc-100 shadow-xs'
-                  : 'text-zinc-500 hover:text-zinc-300'
-              }`}
-            >
-              <Compass
-                className={`h-3 w-3 ${
-                  activeTutorMode === 'socratic' ? 'text-amber-400' : 'text-zinc-500'
-                }`}
-              />
-              <span>{t.socraticMode}</span>
-            </button>
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={() => onChangeTutorMode('direct')}
-              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition ${
-                activeTutorMode === 'direct'
-                  ? 'bg-zinc-800 text-zinc-100 shadow-xs'
-                  : 'text-zinc-500 hover:text-zinc-300'
-              }`}
-            >
-              <Sparkles className="h-3 w-3" />
-              <span>{t.directMode}</span>
-            </button>
-          </div>
+        {/* Sliding Segmented Mode Control + Quiet Utility Actions */}
+        <div className="flex shrink-0 items-center gap-1.5">
+          <SegmentedControl
+            value={activeTutorMode}
+            disabled={isBusy}
+            ariaLabel="Tutor mode"
+            onChange={onChangeTutorMode}
+            options={[
+              {
+                value: 'socratic',
+                label: t.socraticMode,
+                icon: (
+                  <Compass
+                    className={`h-3.5 w-3.5 ${
+                      activeTutorMode === 'socratic'
+                        ? 'text-[var(--accent-ink)]'
+                        : 'text-[var(--ink-muted)]'
+                    }`}
+                  />
+                ),
+              },
+              {
+                value: 'direct',
+                label: t.directMode,
+                icon: <Sparkles className="h-3.5 w-3.5" />,
+              },
+            ]}
+          />
+
+          <div className="mx-0.5 hidden h-4 w-px bg-[var(--hairline)] sm:block" />
 
           {messages.length > 0 && (
             <button
               type="button"
               onClick={onExportNotes}
               title={t.exportNotes}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-zinc-500 transition hover:bg-zinc-900 hover:text-zinc-200"
+              aria-label={t.exportNotes}
+              className="ui-press inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)]"
             >
-              <Download className="h-3.5 w-3.5" />
+              <Download className="h-4 w-4" />
             </button>
           )}
 
@@ -468,18 +506,18 @@ export function TutorPane(props: TutorPaneProps) {
             onClick={onToggleTheme}
             title={theme === 'dark' ? t.switchToLightTheme : t.switchToDarkTheme}
             aria-label={theme === 'dark' ? t.switchToLightTheme : t.switchToDarkTheme}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-zinc-500 transition hover:bg-zinc-900 hover:text-zinc-200"
+            className="ui-press hidden h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)] lg:inline-flex"
           >
-            {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+            {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </button>
 
           <button
             type="button"
             onClick={onToggleLocale}
             title={locale === 'zh' ? 'Switch to English' : '切换为中文'}
-            className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-medium text-zinc-400 transition hover:bg-zinc-900 hover:text-zinc-100"
+            className="ui-press hidden h-8 items-center gap-1 rounded-lg px-2 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)] lg:inline-flex"
           >
-            <Languages className="h-3.5 w-3.5 text-zinc-500" />
+            <Languages className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
             <span>{locale === 'zh' ? 'EN' : '中文'}</span>
           </button>
 
@@ -487,13 +525,14 @@ export function TutorPane(props: TutorPaneProps) {
             type="button"
             onClick={onToggleDesktopLab}
             title={desktopLabOpen ? t.collapseLab : t.showLab}
-            className="hidden h-7 items-center gap-1 rounded-lg px-2 text-[11px] text-zinc-400 transition hover:bg-zinc-900 hover:text-zinc-100 lg:inline-flex"
+            aria-label={desktopLabOpen ? t.collapseLab : t.showLab}
+            className="ui-press hidden h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)] lg:inline-flex"
           >
             {desktopLabOpen ? (
               <PanelRightClose className="h-4 w-4" />
             ) : (
               <>
-                <PanelRightOpen className="h-4 w-4 text-emerald-400" />
+                <PanelRightOpen className="h-4 w-4 text-[var(--status-ok-ink)]" />
                 <span>{t.labToggle}</span>
               </>
             )}
@@ -514,34 +553,54 @@ export function TutorPane(props: TutorPaneProps) {
         />
       )}
 
-      {/* Agent Not Installed Notice */}
-      {currentAgent && !currentAgent.installed && (
-        <div className="border-b border-amber-500/30 bg-amber-950/25 px-4 py-2 text-xs text-amber-200">
-          <strong>{currentAgent.name}</strong> {t.notInstalledBanner}{' '}
-          {currentAgent.notes}
-        </div>
-      )}
+      {/* Agent Not Installed Notice (concise, single-language, dismissible) */}
+      {currentAgent &&
+        !currentAgent.installed &&
+        dismissedNotInstalledAgent !== currentAgent.id && (
+          <div className="flex items-center justify-between gap-2 border-b border-[var(--hairline)] bg-[var(--bg-surface)] px-4 py-2 text-xs leading-relaxed text-[var(--ink-secondary)]">
+            <div className="flex min-w-0 items-center gap-2">
+              <span
+                aria-hidden="true"
+                className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--status-warn)]"
+              />
+              <span className="truncate">
+                <strong className="font-semibold text-[var(--ink-primary)]">
+                  {currentAgent.name}
+                </strong>{' '}
+                {locale === 'zh'
+                  ? '未在本机 PATH 中检测到，请安装后刷新或在下方切换其他 Agent。'
+                  : 'CLI not found in PATH — install it or switch agent below.'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDismissedNotInstalledAgent(currentAgent.id)}
+              aria-label={t.cancel}
+              className="ui-press shrink-0 rounded-md p-1 text-[var(--ink-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--ink-primary)]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
 
       {/* AI Auto-Provisioning Banner */}
       {labSetupNotice && (
         <div
-          className={`flex items-center justify-between gap-2 border-b px-4 py-1.5 text-xs ${
+          className={`flex items-center justify-between gap-2 border-b border-[var(--hairline)] px-4 py-2 text-xs leading-relaxed ${
             labSetupNotice.status === 'error'
-              ? 'border-amber-500/35 bg-amber-950/25 text-amber-200'
-              : 'border-emerald-500/25 bg-emerald-950/20 text-emerald-200'
+              ? 'bg-[var(--status-warn-bg)] text-[var(--status-warn-ink)]'
+              : 'bg-[var(--status-ok-bg)] text-[var(--status-ok-ink)]'
           }`}
         >
           <div className="flex min-w-0 items-center gap-2">
             {labSetupNotice.status === 'active' ? (
               <Loader2
-                className={`h-3.5 w-3.5 shrink-0 text-emerald-400 ${
-                  reducedMotion ? '' : 'animate-spin'
-                }`}
+                className={`h-3.5 w-3.5 shrink-0 ${reducedMotion ? '' : 'animate-spin'}`}
               />
             ) : labSetupNotice.status === 'error' ? (
-              <XCircle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+              <XCircle className="h-3.5 w-3.5 shrink-0" />
             ) : (
-              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
             )}
             <span className="truncate">{labSetupNotice.text}</span>
           </div>
@@ -552,7 +611,7 @@ export function TutorPane(props: TutorPaneProps) {
                   type="button"
                   disabled={isBusy}
                   onClick={onDiagnoseLabSetup}
-                  className="rounded-md bg-amber-500 px-2 py-0.5 text-[11px] font-semibold text-zinc-950 transition hover:bg-amber-400 disabled:opacity-50"
+                  className="ui-press rounded-md bg-[var(--accent)] px-2.5 py-1 text-xs font-semibold text-[var(--accent-on-solid)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
                 >
                   {t.labDiagnoseBtn}
                 </button>
@@ -560,7 +619,7 @@ export function TutorPane(props: TutorPaneProps) {
               <button
                 type="button"
                 onClick={onDismissLabSetupNotice}
-                className="rounded p-0.5 text-amber-300/80 hover:bg-amber-500/20"
+                className="ui-press rounded-md p-1 hover:bg-black/10"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -570,59 +629,67 @@ export function TutorPane(props: TutorPaneProps) {
       )}
 
       {errorBanner && (
-        <div className="flex items-center justify-between gap-2 border-b border-red-500/30 bg-red-950/30 px-4 py-2 text-xs text-red-200">
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--hairline)] bg-[var(--status-err-bg)] px-4 py-2 text-xs leading-relaxed text-[var(--status-err-ink)]">
           <span className="truncate">{errorBanner}</span>
           <button
             type="button"
             onClick={onDismissError}
-            className="rounded p-0.5 text-red-300 hover:bg-red-500/20"
+            className="ui-press rounded-md p-1 hover:bg-black/10"
           >
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
       )}
 
-      {/* Messages Area */}
+      {/* Editorial Document Stream & Starter Workspace */}
       <div
         ref={scrollContainerRef}
         onScroll={handleScroll}
-        className="relative min-h-0 flex-1 overflow-y-auto px-4 py-5"
+        className="relative min-h-0 flex-1 overflow-y-auto px-5 py-6"
       >
-        <div className="mx-auto max-w-3xl space-y-5">
+        <div className="mx-auto max-w-[740px] space-y-6">
           {messages.length === 0 && !streaming && (
-            <div className="py-2">
-              <div className="mb-5 px-1">
-                <div className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-zinc-800/90 bg-zinc-900/70 px-2.5 py-0.5 text-[11px] font-medium text-zinc-400">
-                  <Compass className="h-3 w-3 text-amber-400/90" />
-                  <span>{t.welcomeBadge}</span>
-                </div>
-                <h2 className="text-xl font-semibold tracking-tight text-zinc-100">
+            <div className="pt-1 pb-2">
+              <div className="mb-5">
+                <h1 className="text-[22px] font-semibold tracking-tight leading-[1.3] text-[var(--ink-primary)]">
                   {t.welcomeTitle}
-                </h2>
-                <p className="mt-1.5 max-w-2xl text-xs leading-relaxed text-zinc-400">
+                </h1>
+                <p className="mt-1.5 max-w-2xl text-[13.5px] leading-relaxed text-[var(--ink-secondary)]">
                   {t.welcomeSubtitle}
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {STARTER_TOPICS.map((topic) => (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {STARTER_TOPICS.map((topic, idx) => (
                   <button
                     key={topic.id}
                     type="button"
                     disabled={isBusy}
                     onClick={() => onPickStarterTopic(topic.prompt[locale])}
-                    className="group rounded-xl border border-zinc-800/70 bg-zinc-900/30 p-3 text-left transition hover:border-zinc-700 hover:bg-zinc-900/75"
+                    style={
+                      shouldAnimateWelcome
+                        ? ({ ['--stagger-i' as string]: idx } as React.CSSProperties)
+                        : undefined
+                    }
+                    className={`ui-press group flex flex-col justify-between rounded-xl bg-[var(--bg-surface)] px-4 py-3.5 text-left hover:bg-[var(--bg-surface-hover)] ${
+                      shouldAnimateWelcome ? 'ui-stagger-in' : ''
+                    }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="text-xs font-medium text-zinc-100 transition group-hover:text-white">
+                    <div>
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="tabular-nums-mono font-medium text-[var(--accent-ink)]">
+                          {String(idx + 1).padStart(2, '0')}
+                        </span>
+                        <span className="text-[var(--ink-muted)]">
+                          {topic.tag[locale]}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 text-[14px] font-semibold leading-snug text-[var(--ink-primary)]">
                         {topic.title[locale]}
                       </div>
-                      <span className="shrink-0 text-[10px] font-medium text-zinc-500 transition group-hover:text-zinc-400">
-                        {topic.tag[locale]}
-                      </span>
-                    </div>
-                    <div className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-zinc-500 transition group-hover:text-zinc-400">
-                      {topic.description[locale]}
+                      <div className="mt-1 line-clamp-2 text-xs leading-relaxed text-[var(--ink-secondary)]">
+                        {topic.description[locale]}
+                      </div>
                     </div>
                   </button>
                 ))}
@@ -636,28 +703,30 @@ export function TutorPane(props: TutorPaneProps) {
               className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
             >
               {msg.role === 'user' ? (
-                <div className="max-w-[88%] space-y-1.5">
+                <div className="max-w-[85%] space-y-2">
                   {msg.terminalContext && (
-                    <details className="rounded-xl border border-emerald-500/25 bg-emerald-950/20 px-3 py-1.5 text-[11px] text-emerald-300">
+                    <details className="rounded-xl bg-[var(--status-ok-bg)] px-3.5 py-2 text-xs text-[var(--status-ok-ink)]">
                       <summary className="flex cursor-pointer items-center gap-1.5 font-medium">
-                        <Terminal className="h-3 w-3" />
+                        <Terminal className="h-3.5 w-3.5" />
                         {t.attachedOutputTitle}
                       </summary>
-                      <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded-lg bg-zinc-950/90 p-2 font-mono text-[11px] text-zinc-300">
+                      <pre className="mt-2 max-h-40 overflow-auto rounded-lg bg-[var(--bg-code)] p-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap text-[var(--ink-primary)]">
                         {msg.terminalContext}
                       </pre>
                     </details>
                   )}
-                  <div className="rounded-2xl rounded-tr-sm border border-zinc-800 bg-zinc-900/90 px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap text-zinc-100">
+                  <div className="rounded-2xl rounded-br-md bg-[var(--bg-surface)] px-4 py-2.5 text-[14.5px] leading-relaxed whitespace-pre-wrap text-[var(--ink-primary)]">
                     {msg.content}
                   </div>
                 </div>
               ) : (
-                <div className="w-full max-w-[96%]">
-                  <div className="mb-1.5 flex items-center gap-2 text-[11px] text-zinc-500">
-                    <span className="font-medium text-zinc-400">{t.tutorRoleName}</span>
+                <article className="w-full">
+                  <div className="mb-2 flex items-center gap-2 text-xs text-[var(--ink-muted)]">
+                    <span className="font-semibold text-[var(--ink-secondary)]">
+                      {t.tutorRoleName}
+                    </span>
                     {msg.usage?.totalTokens && (
-                      <span className="font-mono text-[10px] text-zinc-600">
+                      <span className="tabular-nums-mono text-xs text-[var(--ink-muted)]">
                         {msg.usage.totalTokens.toLocaleString()} tok
                       </span>
                     )}
@@ -666,11 +735,12 @@ export function TutorPane(props: TutorPaneProps) {
                   {msg.toolCalls && msg.toolCalls.length > 0 && (
                     <ToolCallsList toolCalls={msg.toolCalls} />
                   )}
-                  <div className="rounded-2xl rounded-tl-sm border border-zinc-800/60 bg-zinc-900/30 px-4 py-3">
+                  <div className="pl-0.5">
                     <MarkdownMessage
                       locale={locale}
                       content={msg.content}
                       onRunInTerminal={onRunInTerminal}
+                      onAskTutorFromVisual={onAskTutorFromVisual}
                     />
                   </div>
                   <SettledMessageActions
@@ -679,21 +749,27 @@ export function TutorPane(props: TutorPaneProps) {
                     canRetry={msg.id === lastAssistantId && !streaming}
                     onRetry={onRetryLastTurn}
                   />
-                </div>
+                </article>
               )}
             </div>
           ))}
 
-          {/* Active Streaming Assistant Bubble */}
+          {/* Active Streaming Assistant Document Stream */}
           {streaming && (
-            <div className="flex flex-col items-start" aria-busy={!streaming.isDone}>
-              <div className="mb-1.5 flex items-center gap-2 text-[11px] text-zinc-500">
-                <span className="font-medium text-zinc-300">{t.tutorRoleName}</span>
+            <article className="flex w-full flex-col items-start" aria-busy={!streaming.isDone}>
+              <div className="mb-2 flex items-center gap-2 text-xs text-[var(--ink-muted)]">
+                <span
+                  aria-hidden="true"
+                  className={`h-2 w-2 rounded-full bg-[var(--accent)] ${
+                    reducedMotion ? '' : 'animate-pulse'
+                  }`}
+                />
+                <span className="font-medium text-[var(--ink-primary)]">{t.tutorRoleName}</span>
                 {agentStatusDetail && (
-                  <span className="text-zinc-500">{agentStatusDetail}</span>
+                  <span className="text-[var(--ink-muted)]">{agentStatusDetail}</span>
                 )}
               </div>
-              <div className="w-full max-w-[96%]">
+              <div className="w-full">
                 {streaming.thinking && (
                   <ThinkingBlock
                     locale={locale}
@@ -706,7 +782,7 @@ export function TutorPane(props: TutorPaneProps) {
                 {streaming.toolCalls.length > 0 && (
                   <ToolCallsList toolCalls={streaming.toolCalls} streaming />
                 )}
-                <div className="relative min-h-[2.75rem] rounded-2xl rounded-tl-sm border border-zinc-800/60 bg-zinc-900/30 px-4 py-3">
+                <div className="relative min-h-[2.5rem] pl-0.5">
                   <WaitRose
                     waiting={!streaming.content && !streaming.isDone}
                     label={t.thinkingWaitLabel}
@@ -716,6 +792,7 @@ export function TutorPane(props: TutorPaneProps) {
                       locale={locale}
                       content={streaming.content}
                       onRunInTerminal={onRunInTerminal}
+                      onAskTutorFromVisual={onAskTutorFromVisual}
                       streaming
                       isDone={Boolean(streaming.isDone)}
                       replayKey={streaming.replayKey ?? streaming.messageId}
@@ -724,7 +801,7 @@ export function TutorPane(props: TutorPaneProps) {
                   )}
                 </div>
               </div>
-            </div>
+            </article>
           )}
 
           {/* Pending Tool Approvals */}
@@ -741,33 +818,31 @@ export function TutorPane(props: TutorPaneProps) {
         </div>
       </div>
 
-      {/* Floating Jump to Latest button when scrolled up */}
-      {showJumpLatest && (messages.length > 0 || streaming) && (
-        <div className="pointer-events-none absolute right-0 bottom-40 left-0 z-20 flex justify-center">
-          <button
-            type="button"
-            onClick={jumpToLatest}
-            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-zinc-700/90 bg-zinc-900/95 px-3 py-1.5 text-[11px] font-medium text-zinc-200 shadow-lg backdrop-blur transition hover:border-amber-500/40 hover:text-amber-300"
-          >
-            <ArrowDown className="h-3.5 w-3.5" />
-            <span>{t.jumpToLatest}</span>
-          </button>
-        </div>
-      )}
-
-      {/* Floating Composer Footer (borderless soft transition) */}
-      <div className="bg-gradient-to-t from-zinc-950 via-zinc-950/95 to-transparent px-4 pt-2 pb-4">
-        <div className="mx-auto max-w-3xl space-y-2">
-          {/* Quick Socratic Action Chips */}
+      {/* Composer Footer (Clean surface dock + anchored Jump-to-Latest pill) */}
+      <div className="relative bg-gradient-to-t from-[var(--bg-canvas)] via-[var(--bg-canvas)]/95 to-transparent px-5 pt-2 pb-4">
+        {showJumpLatest && (messages.length > 0 || streaming) && (
+          <div className="pointer-events-none absolute right-0 bottom-full left-0 z-20 mb-2 flex justify-center">
+            <button
+              type="button"
+              onClick={jumpToLatest}
+              className="ui-press pointer-events-auto inline-flex items-center gap-1.5 rounded-full bg-[var(--bg-elevated)] px-3.5 py-1.5 text-xs font-medium text-[var(--ink-primary)] shadow-lg ring-1 ring-[var(--hairline-strong)] hover:text-[var(--accent-ink)]"
+            >
+              <ArrowDown className="h-3.5 w-3.5" />
+              <span>{t.jumpToLatest}</span>
+            </button>
+          </div>
+        )}
+        <div className="mx-auto max-w-[740px] space-y-2.5">
+          {/* Quick Socratic Action Strip (Single-row, lightweight, non-duplicative) */}
           {messages.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {SOCRATIC_QUICK_ACTIONS.map((action) => (
+            <div className="no-scrollbar flex flex-nowrap items-center gap-1 overflow-x-auto pb-0.5">
+              {SOCRATIC_QUICK_ACTIONS.filter((a) => a.id !== 'visualize').map((action) => (
                 <button
                   key={action.id}
                   type="button"
                   disabled={isBusy}
                   onClick={() => onSendMessage(action.prompt[locale])}
-                  className="rounded-full border border-zinc-800/70 bg-zinc-900/45 px-2.5 py-1 text-[11px] text-zinc-400 transition hover:border-zinc-700 hover:bg-zinc-900 hover:text-zinc-200 disabled:opacity-50"
+                  className="ui-press shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-medium text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)] disabled:opacity-45"
                 >
                   {action.label[locale]}
                 </button>
@@ -777,12 +852,12 @@ export function TutorPane(props: TutorPaneProps) {
 
           {/* Closed-loop banner right after user clicked "Run in Lab" */}
           {lastRunCommand && (
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-950/20 px-3 py-1.5 text-xs text-amber-200">
+            <div className="flex items-center justify-between gap-2 rounded-xl bg-[var(--accent-soft)] px-3.5 py-2 text-xs text-[var(--ink-primary)]">
               <div className="flex min-w-0 items-center gap-2">
-                <Terminal className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                <Terminal className="h-3.5 w-3.5 shrink-0 text-[var(--accent-ink)]" />
                 <span className="truncate">
                   {t.lastRunPrompt}:{' '}
-                  <code className="font-mono text-[11px] text-amber-300">
+                  <code className="font-mono text-xs text-[var(--accent-ink)]">
                     {lastRunCommand.split('\n')[0].slice(0, 48)}
                   </code>
                 </span>
@@ -792,7 +867,7 @@ export function TutorPane(props: TutorPaneProps) {
                   type="button"
                   disabled={isBusy}
                   onClick={onSendLastRunOutput}
-                  className="inline-flex items-center gap-1 rounded-md bg-amber-500 px-2.5 py-1 text-[11px] font-semibold text-zinc-950 transition hover:bg-amber-400 disabled:opacity-50"
+                  className="ui-press inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-xs font-semibold text-[var(--accent-on-solid)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
                 >
                   <SendToBack className="h-3 w-3" />
                   {t.sendLastRunToTutor}
@@ -800,7 +875,7 @@ export function TutorPane(props: TutorPaneProps) {
                 <button
                   type="button"
                   onClick={onDismissLastRun}
-                  className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                  className="ui-press rounded-md p-1 text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)]"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -810,27 +885,26 @@ export function TutorPane(props: TutorPaneProps) {
 
           {/* Explicitly attached Terminal Output preview */}
           {attachedTerminalOutput && (
-            <div className="flex items-start justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-950/20 px-3 py-2 text-xs text-emerald-200">
+            <div className="flex items-start justify-between gap-2 rounded-xl bg-[var(--status-ok-bg)] px-3.5 py-2.5 text-xs text-[var(--status-ok-ink)]">
               <div className="min-w-0 flex-1">
-                <div className="mb-1 flex items-center gap-1.5 font-medium text-emerald-300">
+                <div className="mb-1 flex items-center gap-1.5 font-medium">
                   <Terminal className="h-3.5 w-3.5" />
                   {t.attachedNextBanner}
                 </div>
-                <pre className="max-h-20 overflow-hidden text-ellipsis whitespace-pre-wrap font-mono text-[11px] text-zinc-300">
+                <pre className="max-h-20 overflow-hidden text-ellipsis whitespace-pre-wrap font-mono text-xs text-[var(--ink-secondary)]">
                   {attachedTerminalOutput.slice(-360)}
                 </pre>
               </div>
               <button
                 type="button"
                 onClick={onClearAttachedTerminal}
-                className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                className="ui-press rounded-md p-1 text-[var(--ink-muted)] hover:bg-black/10 hover:text-[var(--ink-primary)]"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
             </div>
           )}
 
-          {/* Modern Agent-Themed Composer with Popover Selectors */}
           <ComposerBar
             locale={locale}
             hasMessages={messages.length > 0}
@@ -855,6 +929,7 @@ export function TutorPane(props: TutorPaneProps) {
             onChangeReasoningEffort={onChangeReasoningEffort}
             onToggleThinking={onToggleThinking}
             onToggleAutoAttachTerminal={onToggleAutoAttachTerminal}
+            onQuickVisualize={onQuickVisualize}
             onSendMessage={onSendMessage}
             onCancelTurn={onCancelTurn}
           />

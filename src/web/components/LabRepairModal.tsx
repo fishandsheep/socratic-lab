@@ -50,27 +50,27 @@ export function LabRepairModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="lab-repair-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
+      className="ui-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg rounded-2xl border border-zinc-800 bg-zinc-950/95 p-5 shadow-2xl"
+        className="ui-modal-card w-full max-w-lg rounded-2xl bg-[var(--bg-elevated)] p-5 shadow-2xl ring-1 ring-[var(--hairline-strong)]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-start gap-3">
-            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-400">
+            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--status-warn-bg)] text-[var(--status-warn-ink)]">
               <AlertTriangle className="h-4 w-4" />
             </div>
             <div>
               <h3
                 id="lab-repair-modal-title"
-                className="text-sm font-semibold text-zinc-100"
+                className="text-sm font-semibold text-[var(--ink-primary)]"
               >
                 {t.labRepairModalTitle}
               </h3>
               {failed.plan.packages.length > 0 && (
-                <div className="mt-1 font-mono text-[11px] text-zinc-500">
+                <div className="mt-1 font-mono text-xs text-[var(--ink-muted)]">
                   apk add {failed.plan.packages.join(' ')}
                 </div>
               )}
@@ -79,43 +79,43 @@ export function LabRepairModal({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1 text-zinc-500 transition hover:bg-zinc-900 hover:text-zinc-200"
+            className="ui-press rounded-lg p-1.5 text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)]"
             aria-label={t.cancel}
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="mt-4 space-y-3 text-xs">
-          <div className="rounded-xl border border-zinc-800/90 bg-zinc-900/60 p-3">
-            <div className="mb-1 text-[11px] font-semibold text-zinc-300">
+        <div className="mt-4 space-y-2.5 text-xs">
+          <div className="rounded-xl bg-[var(--bg-surface)] p-3.5">
+            <div className="mb-1 text-xs font-semibold text-[var(--ink-primary)]">
               {t.labRepairDiagnosisLabel}
             </div>
-            <p className="leading-relaxed text-zinc-300">{repair.diagnosis}</p>
+            <p className="leading-relaxed text-[var(--ink-secondary)]">{repair.diagnosis}</p>
           </div>
 
-          <div className="rounded-xl border border-amber-500/25 bg-amber-950/20 p-3">
-            <div className="mb-1 text-[11px] font-semibold text-amber-300">
+          <div className="rounded-xl bg-[var(--status-warn-bg)] p-3.5">
+            <div className="mb-1 text-xs font-semibold text-[var(--status-warn-ink)]">
               {t.labRepairImpactLabel}
             </div>
-            <p className="leading-relaxed text-amber-100/90">{repair.impact}</p>
+            <p className="leading-relaxed text-[var(--ink-primary)]">{repair.impact}</p>
           </div>
 
           {repair.suggestion && (
-            <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-3">
-              <div className="mb-1 text-[11px] font-semibold text-emerald-300">
+            <div className="rounded-xl bg-[var(--status-ok-bg)] p-3.5">
+              <div className="mb-1 text-xs font-semibold text-[var(--status-ok-ink)]">
                 {t.labRepairSuggestionLabel}
               </div>
-              <p className="leading-relaxed text-zinc-300">{repair.suggestion}</p>
+              <p className="leading-relaxed text-[var(--ink-primary)]">{repair.suggestion}</p>
             </div>
           )}
 
           {rawDetails && (
-            <details className="rounded-xl border border-zinc-800/80 bg-zinc-900/40 px-3 py-2">
-              <summary className="cursor-pointer text-[11px] font-medium text-zinc-400 hover:text-zinc-200">
+            <details className="rounded-xl bg-[var(--bg-surface)] px-3.5 py-2.5">
+              <summary className="cursor-pointer text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]">
                 {t.labRepairRawLogLabel}
               </summary>
-              <pre className="mt-2 max-h-36 overflow-auto whitespace-pre-wrap rounded-lg bg-zinc-950 p-2 font-mono text-[10px] text-zinc-400">
+              <pre className="mt-2 max-h-36 overflow-auto whitespace-pre-wrap rounded-lg bg-[var(--bg-code)] p-2.5 font-mono text-xs leading-relaxed text-[var(--ink-secondary)]">
                 {rawDetails}
               </pre>
             </details>
@@ -129,15 +129,15 @@ export function LabRepairModal({
               onResetDisk();
               onClose();
             }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800"
+            className="ui-press inline-flex items-center gap-1.5 rounded-lg bg-[var(--bg-surface)] px-3.5 py-2 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-surface-hover)]"
           >
-            <DatabaseBackup className="h-3.5 w-3.5 text-amber-400" />
+            <DatabaseBackup className="h-3.5 w-3.5 text-[var(--status-warn-ink)]" />
             {t.labRepairResetDiskBtn}
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg bg-amber-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 transition hover:bg-amber-400"
+            className="ui-press rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-on-solid)] hover:bg-[var(--accent-hover)]"
           >
             {t.labRepairDismissBtn}
           </button>

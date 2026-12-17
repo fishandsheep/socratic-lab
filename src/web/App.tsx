@@ -39,6 +39,8 @@ import {
 } from './components/TutorPane.js';
 import { TerminalLab, type TerminalLabHandle } from './components/TerminalLab.js';
 import { LabRepairModal } from './components/LabRepairModal.js';
+import { SegmentedControl } from './components/SegmentedControl.js';
+import { showToast, ToastHost } from './components/ToastHost.js';
 
 const LAB_WIDTH_STORAGE_KEY = 'socratic-lab-terminal-width';
 const SIDEBAR_OPEN_STORAGE_KEY = 'socratic-lab-sidebar-open';
@@ -808,6 +810,11 @@ export function App() {
     setMobileTab('terminal');
     setLastRunCommand(command);
     void terminalRef.current?.runCommand(command);
+    const firstLine = command.trim().split('\n')[0].slice(0, 36);
+    showToast(
+      locale === 'zh' ? `已在终端运行：${firstLine}` : `Running in Lab: ${firstLine}`,
+      'info',
+    );
   }
 
   function handleSendLastRunOutput() {
@@ -821,7 +828,7 @@ export function App() {
 
   function handleShareTerminalOutput(output: string) {
     if (!output.trim()) {
-      setErrorBanner(t.labEmptyOutputError);
+      showToast(t.labEmptyOutputError, 'error');
       return;
     }
     setAttachedTerminalOutput(output);
@@ -829,6 +836,35 @@ export function App() {
     if (!draftInput.trim()) {
       setDraftInput(t.shareOutputDefaultPrompt);
     }
+    const lineCount = output.trim().split('\n').length;
+    showToast(
+      locale === 'zh'
+        ? `已附带终端输出（${lineCount} 行）到输入框`
+        : `Attached ${lineCount} lines of terminal output`,
+      'success',
+    );
+  }
+
+  function handleAskTutorFromVisual(prompt: string) {
+    setMobileTab('tutor');
+    setDraftInput(prompt);
+  }
+
+  function handleQuickVisualize() {
+    const trimmed = draftInput.trim();
+    if (trimmed) {
+      const prompt =
+        locale === 'zh'
+          ? `请用一张紧凑的 \`\`\`visual 交互图直观演示「${trimmed}」（支持点击、步骤播放或参数调节），并在图后继续引导我理解。`
+          : `Generate one compact interactive \`\`\`visual diagram explaining "${trimmed}" (clickable nodes, step playback, or tunable parameters), then ask one focused follow-up question.`;
+      void sendMessageInternal(prompt);
+      return;
+    }
+    const fallbackPrompt =
+      locale === 'zh'
+        ? '请用一张紧凑的 ```visual 交互图直观演示我们当前讨论的概念（支持点击、步骤播放或参数调节），并顺势提一个聚焦问题帮我加深理解。'
+        : 'Generate one compact interactive ```visual diagram illustrating the concept we are currently discussing (clickable nodes, step playback, or tunable parameters), then ask one focused follow-up question.';
+    void sendMessageInternal(fallbackPrompt);
   }
 
   function handleExportNotes() {
@@ -846,6 +882,10 @@ export function App() {
     a.download = `${safeName}.md`;
     a.click();
     URL.revokeObjectURL(url);
+    showToast(
+      locale === 'zh' ? `已导出笔记：${safeName}.md` : `Exported: ${safeName}.md`,
+      'success',
+    );
   }
 
   const handleGuestAskTutor = useCallback(
@@ -868,7 +908,7 @@ export function App() {
 
   if (!authStatus) {
     return (
-      <div className="flex h-full items-center justify-center bg-zinc-950 text-xs text-zinc-400">
+      <div className="flex h-full items-center justify-center bg-[var(--bg-canvas)] text-sm text-[var(--ink-muted)]">
         {t.connecting}
       </div>
     );
@@ -902,71 +942,64 @@ export function App() {
     [];
 
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden bg-zinc-950">
+    <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
       {/* Mobile Top Bar (< lg) */}
-      <div className="flex h-12 shrink-0 items-center justify-between border-b border-zinc-800/70 bg-zinc-950 px-3 lg:hidden">
+      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--hairline)] bg-[var(--bg-canvas)] px-3 lg:hidden">
         <button
           type="button"
           onClick={() => setMobileSidebarOpen(true)}
-          className="inline-flex items-center gap-2 rounded-lg p-1.5 text-zinc-300 hover:bg-zinc-900"
+          className="ui-press inline-flex shrink-0 items-center gap-1.5 rounded-lg p-1.5 text-[var(--ink-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)]"
           aria-label="Open learning history"
         >
-          <Menu className="h-4 w-4" />
-          <span className="text-xs font-semibold text-zinc-100">{t.appName}</span>
+          <Menu className="h-4 w-4 shrink-0" />
+          <span className="whitespace-nowrap text-[13.5px] font-semibold tracking-tight text-[var(--ink-primary)]">
+            {t.appName}
+          </span>
         </button>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
             onClick={handleToggleTheme}
             aria-label={theme === 'dark' ? t.switchToLightTheme : t.switchToDarkTheme}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
+            className="ui-press inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)]"
           >
-            {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+            {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </button>
           <button
             type="button"
             onClick={handleToggleLocale}
-            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
+            className="ui-press inline-flex h-7 items-center rounded-lg px-1.5 text-xs font-medium whitespace-nowrap text-[var(--ink-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)]"
           >
-            <Languages className="h-3.5 w-3.5" />
-            {locale === 'zh' ? 'EN' : '中文'}
+            <span>{locale === 'zh' ? 'EN' : '中'}</span>
           </button>
 
-          <div className="flex items-center rounded-xl border border-zinc-800/80 bg-zinc-900/80 p-0.5 text-[11px]">
-            <button
-              type="button"
-              onClick={() => setMobileTab('tutor')}
-              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition ${
-                mobileTab === 'tutor'
-                  ? 'bg-zinc-800 text-zinc-100'
-                  : 'text-zinc-500 hover:text-zinc-300'
-              }`}
-            >
-              <MessageSquare className="h-3 w-3" />
-              {t.tutorTab}
-            </button>
-            <button
-              type="button"
-              onClick={() => setMobileTab('terminal')}
-              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition ${
-                mobileTab === 'terminal'
-                  ? 'bg-zinc-800 text-zinc-100'
-                  : 'text-zinc-500 hover:text-zinc-300'
-              }`}
-            >
-              <TerminalSquare className="h-3 w-3" />
-              {t.terminalTab}
-            </button>
-          </div>
+          <SegmentedControl
+            value={mobileTab}
+            ariaLabel="Switch pane"
+            onChange={setMobileTab}
+            options={[
+              { value: 'tutor', label: t.tutorTab, icon: <MessageSquare className="h-3.5 w-3.5" /> },
+              { value: 'terminal', label: locale === 'zh' ? '终端' : 'Lab', icon: <TerminalSquare className="h-3.5 w-3.5" /> },
+            ]}
+          />
         </div>
       </div>
 
       {/* Main 3-Pane Body */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        {/* Collapsible Desktop Sidebar */}
-        {desktopSidebarOpen && (
-          <div className="hidden w-64 shrink-0 lg:block">
+        {/* Smoothly Collapsible Desktop Sidebar */}
+        <div
+          aria-hidden={!desktopSidebarOpen}
+          style={{
+            width: desktopSidebarOpen ? '264px' : '0px',
+            transition: 'width 260ms var(--ease-out-expo), opacity 200ms ease',
+          }}
+          className={`hidden shrink-0 overflow-hidden lg:block ${
+            desktopSidebarOpen ? 'opacity-100' : 'pointer-events-none opacity-0'
+          }`}
+        >
+          <div className="h-full w-[264px]">
             <Sidebar
               locale={locale}
               sessions={sessions}
@@ -980,12 +1013,12 @@ export function App() {
               onCollapseDesktop={handleToggleDesktopSidebar}
             />
           </div>
-        )}
+        </div>
 
         {/* Mobile Drawer Sidebar */}
         {mobileSidebarOpen && (
-          <div className="fixed inset-0 z-50 flex lg:hidden">
-            <div className="w-72 max-w-[82vw] shadow-2xl">
+          <div className="ui-modal-backdrop fixed inset-0 z-50 flex lg:hidden">
+            <div className="w-72 max-w-[84vw] shadow-2xl">
               <Sidebar
                 locale={locale}
                 sessions={sessions}
@@ -1004,7 +1037,7 @@ export function App() {
             </div>
             <button
               type="button"
-              className="flex-1 bg-black/60 backdrop-blur-xs"
+              className="flex-1 bg-black/55 backdrop-blur-xs"
               onClick={() => setMobileSidebarOpen(false)}
               aria-label="Close sidebar overlay"
             />
@@ -1085,6 +1118,8 @@ export function App() {
             onCancelTurn={() => void handleCancelTurn()}
             onResolveApproval={handleResolveApproval}
             onRunInTerminal={handleRunInTerminal}
+            onAskTutorFromVisual={handleAskTutorFromVisual}
+            onQuickVisualize={handleQuickVisualize}
             onExportNotes={handleExportNotes}
             onDismissError={() => setErrorBanner(null)}
             desktopSidebarOpen={desktopSidebarOpen}
@@ -1101,13 +1136,13 @@ export function App() {
             aria-orientation="vertical"
             title={t.dragResizeHint}
             onMouseDown={() => setResizingLab(true)}
-            className="group relative hidden w-px shrink-0 cursor-col-resize bg-zinc-800/80 lg:block"
+            className="group relative hidden w-px shrink-0 cursor-col-resize bg-[var(--hairline)] lg:block"
           >
             <div
-              className={`absolute inset-y-0 -right-1 -left-1 z-10 transition-colors ${
+              className={`absolute inset-y-0 -right-1 -left-1 z-10 transition-colors duration-150 ${
                 resizingLab
-                  ? 'bg-zinc-500/40'
-                  : 'bg-transparent group-hover:bg-zinc-600/25'
+                  ? 'bg-[var(--accent)]/45'
+                  : 'bg-transparent group-hover:bg-[var(--accent)]/25'
               }`}
             />
           </div>
@@ -1143,6 +1178,9 @@ export function App() {
           onClose={() => setLabFailureModal(null)}
         />
       )}
+
+      {/* Non-blocking feedback toasts for copy, export, and terminal sync actions */}
+      <ToastHost />
     </div>
   );
 }

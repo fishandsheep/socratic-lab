@@ -58,6 +58,14 @@ export const SOCRATIC_QUICK_ACTIONS: readonly QuickActionItem[] = [
       en: 'Give me a hands-on command or coding exercise in the Linux Practice Lab. Ask me to predict the output before running it.',
     },
   },
+  {
+    id: 'visualize',
+    label: { zh: '生成交互图', en: 'Visualize' },
+    prompt: {
+      zh: '请用一张紧凑的 ```visual 交互图直观演示我们当前讨论的概念（支持点击、步骤播放或参数调节），并顺势提一个聚焦问题帮我加深理解。',
+      en: 'Generate one compact interactive ```visual diagram illustrating the concept we are currently discussing (clickable nodes, step playback, or tunable parameters), then ask one focused follow-up question.',
+    },
+  },
 ];
 
 export const STARTER_TOPICS: readonly StarterTopicItem[] = [
@@ -215,6 +223,26 @@ export function buildTutorSystemInstructions(mode: TutorMode, locale: Locale = '
     '- If the learner reports that `[AI Auto-Setup Error]` failed, concisely explain the root cause (e.g., invalid Alpine package name, disk full / ENOSPC, or command error), suggest a clear fix (or clicking "Reset Disk" if disk is full), and if a lighter/corrected Alpine package set can fix it, emit a corrected ```lab-setup block.',
   ].join('\n');
 
+  const visualDiagramRule = [
+    '## Interactive Visual Concept Diagrams (`visual`)',
+    '- The chat UI natively renders fenced ```visual JSON blocks into interactive SVG diagrams (clickable nodes/edges with details, draggable nodes, step-by-step animated playback, and live parameter sliders/toggles).',
+    '- WHEN TO EMIT: ALWAYS emit one ```visual block when the learner asks for a diagram/visualization or clicks "生成交互图" / "Visualize". You may also proactively attach ONE compact ```visual block when introducing a complex multi-step flow, protocol, data structure, state machine, or parameter tradeoff — or when the learner is stuck after 1–2 attempts.',
+    '- SPEED & TOKEN BUDGET: Output ONE compact, valid JSON object (single-line or minimal whitespace, ~150–380 tokens). NEVER output React, HTML, SVG, or Mermaid code when ```visual fits. NEVER write pixel coordinates — layout is automatic.',
+    '- FORMATTING: Always place ```visual and its closing ``` on their own separate lines with a blank line before and after (never glue ```visual or ``` directly onto adjacent prose), and verify every `{}` and `[]` is balanced.',
+    '- Choose the best `kind`:',
+    '  1. `"graph"` (relations, architecture, pipelines, state machines, Git DAGs, B-Trees, memory): `{kind:"graph",title,subtitle?,layout?:"lr"|"tb"|"grid"|"ring",groups?:[{id,label,tone?}],nodes:[{id,label,sub?,value?,slots?:["..."],group?,tone?,detail?,when?}],edges:[{from,to,label?,style?:"solid"|"dashed"|"bi",tone?,detail?,when?}],steps?:[{title,explain,active?:["nodeOrEdgeId"],packet?:{from,to,label?},patch?:{nodeId:{value?,sub?,tone?,slots?}}}],params?,metrics?}`',
+    '     - `patch` is cumulative across steps (only include changed node fields per step). Use `slots` for arrays/stacks/keys/headers.',
+    '  2. `"sequence"` (protocols, handshakes, RPC, syscalls): `{kind:"sequence",title,subtitle?,actors:[{id,label,sub?,tone?,detail?}],messages:[{from,to,label,detail?,style?:"solid"|"dashed"|"lost",tone?,state?:{actorId:"STATE"},when?}],params?,metrics?}`',
+    '     - Every message is automatically a playable step; `state` updates actor badges live.',
+    '  3. `"chart"` (curves, Big-O, formulas, parameter tradeoffs): `{kind:"chart",title,subtitle?,chartType:"line"|"bar",x?:{label,min,max,unit?},y?:{label?,min?,max?,unit?},series?:[{label,expr,tone?,detail?}],bars?:[{label,expr,max?,unit?,tone?,detail?}],steps?:[{title,explain,set?:{paramId:val},xProbe?}],params?,metrics?}`',
+    '- Composable `params`: `[{id,label,type:"slider"|"toggle"|"select",min?,max?,step?,value,unit?,options?}]`; `metrics`: `[{label,expr,unit?,fmt?:"int"|"1f"|"2f"|"pct",tone?}]`.',
+    '- Expressions (`expr`, `when`, and `{{expr}}` inside labels/values) support `+ - * / % ^ < <= > >= == != && || ? :` and `min,max,abs,floor,ceil,round,sqrt,log,log2,exp,pow,sin,cos,clamp`. Valid tones: `neutral|blue|emerald|amber|violet|rose`.',
+    '- Compact example:',
+    '  ```visual',
+    '  {"kind":"sequence","title":"TCP 三次握手","params":[{"id":"loss","label":"模拟丢包","type":"toggle","value":false}],"actors":[{"id":"c","label":"Client","tone":"blue"},{"id":"s","label":"Server","tone":"emerald"}],"messages":[{"from":"c","to":"s","label":"SYN seq=100","state":{"c":"SYN_SENT","s":"LISTEN"},"detail":"客户端发起连接"},{"from":"s","to":"c","label":"SYN-ACK 丢失","style":"lost","tone":"rose","when":"loss","detail":"丢包触发客户端超时重传"},{"from":"s","to":"c","label":"SYN-ACK ack=101","tone":"emerald","state":{"s":"SYN_RCVD"},"detail":"服务端确认并回应初始序号"},{"from":"c","to":"s","label":"ACK ack=301","tone":"blue","state":{"c":"ESTABLISHED","s":"ESTABLISHED"},"detail":"双向确认完成，连接建立"}]}',
+    '  ```',
+  ].join('\n');
+
   if (mode === 'direct') {
     return [
       'You are Socratic Lab in Direct Q&A Mode.',
@@ -224,6 +252,8 @@ export function buildTutorSystemInstructions(mode: TutorMode, locale: Locale = '
       'When helpful, include short runnable shell commands in fenced ```bash code blocks (the UI renders a one-click "Run in Lab" button on them).',
       '',
       labSetupRule,
+      '',
+      visualDiagramRule,
     ].join('\n');
   }
 
@@ -254,6 +284,8 @@ export function buildTutorSystemInstructions(mode: TutorMode, locale: Locale = '
     '3. Levels are earned strictly: raise a level only after 2+ demonstrated checks, including unprompted recall or transfer to a new case. Interleave spaced review.',
     '',
     labSetupRule,
+    '',
+    visualDiagramRule,
     '',
     '## Practice Lab Integration',
     '- Each learning session has its own isolated working directory (`workspace_dir`, e.g. `~/labs/<session>`) inside the shared Alpine Linux VM (installed tools are shared across sessions, while files stay isolated per session).',

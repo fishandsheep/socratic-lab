@@ -10,6 +10,7 @@ import {
   Brain,
   Check,
   ChevronDown,
+  GitBranch,
   Loader2,
   Search,
   Square,
@@ -25,55 +26,10 @@ import type {
 } from '../../shared/types.js';
 import { MESSAGES } from '../i18n.js';
 
-interface AgentThemeTokens {
-  shortName: string;
-  shell: string;
-  dot: string;
-  agentBadge: string;
-  activeTab: string;
-  activeChip: string;
-  activeRow: string;
-  switchOn: string;
-  sendBtn: string;
-}
-
-const AGENT_THEMES: Record<AgentId, AgentThemeTokens> = {
-  antigravity: {
-    shortName: 'agy',
-    shell:
-      'border-sky-500/35 bg-zinc-900/80 shadow-[0_0_0_1px_rgba(14,165,233,0.08)] focus-within:border-sky-400/75 focus-within:ring-2 focus-within:ring-sky-500/15',
-    dot: 'bg-sky-400',
-    agentBadge: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
-    activeTab: 'bg-sky-500/18 text-sky-200 border-sky-500/40',
-    activeChip: 'bg-sky-500/15 text-sky-200 border-sky-500/40',
-    activeRow: 'bg-sky-500/12 text-sky-100',
-    switchOn: 'bg-sky-500',
-    sendBtn: 'bg-sky-500 text-zinc-950 hover:bg-sky-400',
-  },
-  opencode: {
-    shortName: 'opencode',
-    shell:
-      'border-emerald-500/35 bg-zinc-900/80 shadow-[0_0_0_1px_rgba(16,185,129,0.08)] focus-within:border-emerald-400/75 focus-within:ring-2 focus-within:ring-emerald-500/15',
-    dot: 'bg-emerald-400',
-    agentBadge: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
-    activeTab: 'bg-emerald-500/18 text-emerald-200 border-emerald-500/40',
-    activeChip: 'bg-emerald-500/15 text-emerald-200 border-emerald-500/40',
-    activeRow: 'bg-emerald-500/12 text-emerald-100',
-    switchOn: 'bg-emerald-500',
-    sendBtn: 'bg-emerald-500 text-zinc-950 hover:bg-emerald-400',
-  },
-  codex: {
-    shortName: 'codex',
-    shell:
-      'border-violet-500/35 bg-zinc-900/80 shadow-[0_0_0_1px_rgba(139,92,246,0.09)] focus-within:border-violet-400/75 focus-within:ring-2 focus-within:ring-violet-500/15',
-    dot: 'bg-violet-400',
-    agentBadge: 'bg-violet-500/18 text-violet-200 border-violet-500/35',
-    activeTab: 'bg-violet-500/20 text-violet-200 border-violet-500/45',
-    activeChip: 'bg-violet-500/18 text-violet-200 border-violet-500/45',
-    activeRow: 'bg-violet-500/15 text-violet-100',
-    switchOn: 'bg-violet-500',
-    sendBtn: 'bg-violet-500 text-white hover:bg-violet-400',
-  },
+const AGENT_META: Record<AgentId, { shortName: string; dot: string }> = {
+  antigravity: { shortName: 'agy', dot: 'bg-sky-400' },
+  opencode: { shortName: 'opencode', dot: 'bg-[var(--status-ok)]' },
+  codex: { shortName: 'codex', dot: 'bg-violet-400' },
 };
 
 interface ComposerBarProps {
@@ -100,6 +56,7 @@ interface ComposerBarProps {
   onChangeReasoningEffort: (effort: string) => void;
   onToggleThinking: () => void;
   onToggleAutoAttachTerminal: () => void;
+  onQuickVisualize?: () => void;
   onSendMessage: (text: string) => void;
   onCancelTurn: () => void;
 }
@@ -128,6 +85,7 @@ export function ComposerBar({
   onChangeReasoningEffort,
   onToggleThinking,
   onToggleAutoAttachTerminal,
+  onQuickVisualize,
   onSendMessage,
   onCancelTurn,
 }: ComposerBarProps) {
@@ -138,10 +96,9 @@ export function ComposerBar({
   const [selectedProviderTab, setSelectedProviderTab] = useState<string | null>(null);
   const [modelQuery, setModelQuery] = useState('');
 
-  const theme = AGENT_THEMES[activeAgentId];
+  const agentMeta = AGENT_META[activeAgentId];
   const currentAgent = agents.find((a) => a.id === activeAgentId);
 
-  // Group models by Provider (3-tier: Agent -> Provider -> Model)
   const providerGroups = useMemo(() => {
     const map = new Map<
       string,
@@ -198,7 +155,6 @@ export function ComposerBar({
             '';
   const effectiveEffortObj = availableEfforts.find((e) => e.id === effectiveEffortId);
 
-  // Sync provider tab whenever the active model or agent changes
   useEffect(() => {
     setSelectedProviderTab(selectedModel?.providerId ?? null);
     setModelQuery('');
@@ -244,10 +200,17 @@ export function ComposerBar({
 
   const liveDotClass =
     agentLiveStatus === 'busy'
-      ? `bg-amber-400 ${reducedMotion ? '' : 'animate-pulse'}`
+      ? `bg-[var(--status-warn)] ${reducedMotion ? '' : 'animate-pulse'}`
       : agentLiveStatus === 'unavailable' || agentLiveStatus === 'error'
-        ? 'bg-red-400'
-        : theme.dot;
+        ? 'bg-[var(--status-err)]'
+        : agentMeta.dot;
+
+  const modelDisplayLabel =
+    probingModels && !selectedModel
+      ? t.probingModels
+      : selectedModel?.displayName || selectedModel?.name || currentAgent?.name || agentMeta.shortName;
+  const showAgentPrefix =
+    modelDisplayLabel.trim().toLowerCase() !== agentMeta.shortName.toLowerCase();
 
   return (
     <div ref={rootRef} className="relative">
@@ -256,12 +219,12 @@ export function ComposerBar({
         <div
           role="dialog"
           aria-label="Model selector"
-          className="absolute bottom-full left-0 z-40 mb-2 w-[360px] max-w-[calc(100vw-2rem)] rounded-2xl border border-zinc-800 bg-zinc-950/98 p-3 shadow-2xl shadow-black/60 backdrop-blur-md"
+          className="ui-popover-up absolute bottom-full left-0 z-40 mb-2 w-[364px] max-w-[calc(100vw-2rem)] rounded-2xl bg-[var(--bg-elevated)] p-3 shadow-2xl ring-1 ring-[var(--hairline-strong)]"
         >
           {/* Tier 1: Agent Tabs */}
-          <div className="grid grid-cols-3 gap-1 rounded-xl border border-zinc-800/90 bg-zinc-900/70 p-1">
+          <div className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--bg-surface)] p-1">
             {agents.map((ag) => {
-              const agTheme = AGENT_THEMES[ag.id];
+              const agMeta = AGENT_META[ag.id];
               const isSelected = ag.id === activeAgentId;
               return (
                 <button
@@ -274,29 +237,29 @@ export function ComposerBar({
                     }
                   }}
                   title={ag.name}
-                  className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition ${
+                  className={`ui-press flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium ${
                     isSelected
-                      ? agTheme.activeTab
-                      : 'border-transparent text-zinc-400 hover:bg-zinc-800/60 hover:text-zinc-200'
+                      ? 'bg-[var(--bg-canvas)] text-[var(--ink-primary)] shadow-xs'
+                      : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
                   }`}
                 >
                   <span
                     className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                      ag.installed ? agTheme.dot : 'bg-zinc-600'
+                      ag.installed ? agMeta.dot : 'bg-[var(--ink-muted)]/50'
                     }`}
                   />
-                  <span className="truncate">{agTheme.shortName}</span>
+                  <span className="truncate tabular-nums-mono">{agMeta.shortName}</span>
                 </button>
               );
             })}
           </div>
 
           {currentAgent && !currentAgent.installed ? (
-            <div className="mt-2.5 rounded-xl border border-amber-500/25 bg-amber-950/20 px-3 py-2 text-[11px] text-amber-200">
+            <div className="mt-2.5 rounded-xl bg-[var(--status-warn-bg)] px-3 py-2 text-xs leading-relaxed text-[var(--status-warn-ink)]">
               <strong>{currentAgent.name}</strong> {t.notInstalledBanner}
             </div>
           ) : probingModels && availableModels.length === 0 ? (
-            <div className="flex items-center justify-center gap-2 py-6 text-xs text-zinc-400">
+            <div className="flex items-center justify-center gap-2 py-6 text-xs text-[var(--ink-muted)]">
               <Loader2 className={`h-3.5 w-3.5 ${reducedMotion ? '' : 'animate-spin'}`} />
               <span>{t.probingModels}</span>
             </div>
@@ -315,10 +278,10 @@ export function ComposerBar({
                           setSelectedProviderTab(pg.id);
                           setModelQuery('');
                         }}
-                        className={`rounded-lg border px-2 py-0.5 text-[11px] font-medium transition ${
+                        className={`ui-press rounded-lg px-2.5 py-1 text-xs font-medium ${
                           active
-                            ? theme.activeChip
-                            : 'border-zinc-800/80 bg-zinc-900/50 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                            ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)]'
+                            : 'bg-[var(--bg-surface)] text-[var(--ink-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--ink-primary)]'
                         }`}
                       >
                         {pg.name}
@@ -328,22 +291,22 @@ export function ComposerBar({
                 </div>
               )}
 
-              {/* Search input when there are many models (e.g. OpenCode) */}
+              {/* Search input when there are many models */}
               {availableModels.length > 8 && (
                 <div className="relative mt-2">
-                  <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+                  <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
                   <input
                     type="text"
                     value={modelQuery}
                     onChange={(e) => setModelQuery(e.target.value)}
                     placeholder={t.modelSearchPlaceholder}
-                    className="w-full rounded-lg border border-zinc-800 bg-zinc-900/80 py-1.5 pr-2.5 pl-8 text-xs text-zinc-200 placeholder-zinc-500 outline-none focus:border-zinc-600"
+                    className="w-full rounded-lg bg-[var(--bg-surface)] py-1.5 pr-2.5 pl-8 text-xs text-[var(--ink-primary)] outline-none focus:ring-1 focus:ring-[var(--accent-ring)]"
                   />
                 </div>
               )}
 
               {/* Tier 3: Model List */}
-              <div className="mt-2 max-h-52 space-y-0.5 overflow-y-auto pr-0.5">
+              <div className="mt-2 max-h-56 space-y-0.5 overflow-y-auto pr-0.5">
                 {visibleModels.map((m) => {
                   const selected = m.id === effectiveModelId;
                   return (
@@ -354,10 +317,10 @@ export function ComposerBar({
                         onChangeModel(m.id);
                         setOpenMenu(null);
                       }}
-                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
+                      className={`ui-press flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs ${
                         selected
-                          ? theme.activeRow
-                          : 'text-zinc-300 hover:bg-zinc-900 hover:text-zinc-100'
+                          ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)]'
+                          : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)]'
                       }`}
                     >
                       <div className="min-w-0 flex-1">
@@ -365,12 +328,12 @@ export function ComposerBar({
                           {m.displayName || m.name}
                         </div>
                         {modelQuery.trim() && (
-                          <div className="truncate text-[10px] text-zinc-500">
+                          <div className="truncate text-xs text-[var(--ink-muted)]">
                             {m.providerName}
                           </div>
                         )}
                       </div>
-                      {selected && <Check className="h-3.5 w-3.5 shrink-0 opacity-90" />}
+                      {selected && <Check className="h-3.5 w-3.5 shrink-0" />}
                     </button>
                   );
                 })}
@@ -385,15 +348,15 @@ export function ComposerBar({
         <div
           role="dialog"
           aria-label={t.thinkingModeTitle}
-          className="absolute bottom-full left-0 z-40 mb-2 w-[300px] max-w-[calc(100vw-2rem)] rounded-2xl border border-zinc-800 bg-zinc-950/98 p-3.5 shadow-2xl shadow-black/60 backdrop-blur-md sm:left-24"
+          className="ui-popover-up absolute bottom-full left-0 z-40 mb-2 w-[310px] max-w-[calc(100vw-2rem)] rounded-2xl bg-[var(--bg-elevated)] p-3.5 shadow-2xl ring-1 ring-[var(--hairline-strong)] sm:left-24"
         >
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
-                <Brain className="h-3.5 w-3.5 opacity-80" />
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-primary)]">
+                <Brain className="h-3.5 w-3.5 text-[var(--accent-ink)]" />
                 <span>{t.thinkingModeTitle}</span>
               </div>
-              <div className="mt-0.5 text-[11px] text-zinc-500">
+              <div className="mt-0.5 text-xs leading-relaxed text-[var(--ink-muted)]">
                 {t.thinkingModeDesc}
               </div>
             </div>
@@ -403,12 +366,12 @@ export function ComposerBar({
               aria-checked={activeThinkingEnabled}
               disabled={isBusy}
               onClick={onToggleThinking}
-              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-                activeThinkingEnabled ? theme.switchOn : 'bg-zinc-700'
+              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-200 ${
+                activeThinkingEnabled ? 'bg-[var(--accent)]' : 'bg-[var(--bg-surface-active)]'
               }`}
             >
               <span
-                className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${
+                className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform duration-200 ${
                   activeThinkingEnabled ? 'translate-x-4.5' : 'translate-x-1'
                 }`}
               />
@@ -417,14 +380,14 @@ export function ComposerBar({
 
           {availableEfforts.length > 0 && (
             <div
-              className={`mt-3 border-t border-zinc-800/80 pt-3 transition-opacity ${
-                activeThinkingEnabled ? 'opacity-100' : 'opacity-45'
+              className={`mt-3 border-t border-[var(--hairline)] pt-3 transition-opacity ${
+                activeThinkingEnabled ? 'opacity-100' : 'opacity-50'
               }`}
             >
-              <div className="mb-1.5 text-[11px] font-medium text-zinc-400">
+              <div className="mb-2 text-xs font-medium text-[var(--ink-secondary)]">
                 {t.effortSectionTitle}
               </div>
-              <div className="flex flex-wrap gap-1">
+              <div className="flex flex-wrap gap-1.5">
                 {availableEfforts.map((eff) => {
                   const selected = eff.id === effectiveEffortId;
                   return (
@@ -436,10 +399,10 @@ export function ComposerBar({
                         onChangeReasoningEffort(eff.id);
                         setOpenMenu(null);
                       }}
-                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                      className={`ui-press rounded-lg px-2.5 py-1 text-xs font-medium ${
                         selected
-                          ? theme.activeChip
-                          : 'border-zinc-800 bg-zinc-900/70 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                          ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)]'
+                          : 'bg-[var(--bg-surface)] text-[var(--ink-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--ink-primary)]'
                       }`}
                     >
                       {eff.name}
@@ -452,10 +415,10 @@ export function ComposerBar({
         </div>
       )}
 
-      {/* Main Composer Card */}
+      {/* Main Unified Composer Surface (Neutral Graphite/Paper + Cobalt Focus Ring) */}
       <div
         data-agent-theme={activeAgentId}
-        className={`flex flex-col rounded-2xl border transition-all duration-200 ${theme.shell}`}
+        className="flex flex-col rounded-2xl bg-[var(--bg-surface)] ring-1 ring-transparent transition-[box-shadow,background-color] duration-200 focus-within:ring-[var(--accent-ring)]"
       >
         <textarea
           ref={textareaRef}
@@ -466,14 +429,13 @@ export function ComposerBar({
           placeholder={
             hasMessages ? t.composerReplyPlaceholder : t.composerEmptyPlaceholder
           }
-          className="w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-sm leading-relaxed text-zinc-100 placeholder-zinc-500 outline-none"
+          className="w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-base leading-relaxed text-[var(--ink-primary)] outline-none lg:text-[14.5px]"
         />
 
-        {/* Minimal, Balanced Single-Line Footer */}
+        {/* Calm Single-Line Control Bar */}
         <div className="flex items-center justify-between gap-2 px-3 pb-2.5">
-          {/* Left: Clean Model Pill + Clean Reasoning Pill */}
+          {/* Left: Agent & Model Pill + Reasoning Pill */}
           <div className="flex min-w-0 items-center gap-1.5">
-            {/* Unified Agent & Model Pill */}
             <button
               type="button"
               disabled={isBusy}
@@ -487,34 +449,36 @@ export function ComposerBar({
                   ? `${currentAgent?.name ?? activeAgentId} · ${selectedModel.providerName} / ${selectedModel.displayName || selectedModel.name}`
                   : currentAgent?.name
               }
-              className={`inline-flex min-w-0 max-w-[260px] items-center gap-1.5 rounded-xl border px-2 py-1 text-xs transition hover:brightness-110 disabled:opacity-50 ${
+              className={`ui-press inline-flex min-w-0 max-w-[260px] items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs disabled:opacity-50 ${
                 openMenu === 'model'
-                  ? theme.activeTab
-                  : 'border-zinc-800/90 bg-zinc-950/60 text-zinc-200 hover:border-zinc-700'
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)]'
+                  : 'bg-[var(--bg-canvas)]/70 text-[var(--ink-primary)] hover:bg-[var(--bg-surface-hover)]'
               }`}
             >
               <span
                 className={`h-1.5 w-1.5 shrink-0 rounded-full ${liveDotClass}`}
                 title={agentStatusDetail ?? agentLiveStatus}
               />
-              <span
-                className={`shrink-0 rounded-md border px-1.5 py-0.2 font-mono text-[10px] font-medium leading-4 ${theme.agentBadge}`}
-              >
-                {theme.shortName}
-              </span>
-              <span className="min-w-0 truncate text-[11px] font-medium text-zinc-200">
-                {probingModels && !selectedModel
-                  ? t.probingModels
-                  : selectedModel?.displayName || selectedModel?.name || currentAgent?.name}
+              {showAgentPrefix && (
+                <>
+                  <span className="hidden shrink-0 tabular-nums-mono text-xs font-medium text-[var(--ink-secondary)] sm:inline">
+                    {agentMeta.shortName}
+                  </span>
+                  <span aria-hidden="true" className="hidden text-[var(--ink-muted)] sm:inline">
+                    /
+                  </span>
+                </>
+              )}
+              <span className="min-w-0 truncate text-xs font-medium text-[var(--ink-primary)]">
+                {modelDisplayLabel}
               </span>
               <ChevronDown
-                className={`h-3 w-3 shrink-0 text-zinc-500 transition-transform ${
+                className={`h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)] transition-transform duration-200 ${
                   openMenu === 'model' ? 'rotate-180' : ''
                 }`}
               />
             </button>
 
-            {/* Unified Thinking & Effort Pill */}
             <button
               type="button"
               disabled={isBusy}
@@ -533,15 +497,15 @@ export function ComposerBar({
                   ? t.thinkingToggleTooltipOn
                   : t.thinkingToggleTooltipOff
               }
-              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border px-2 py-1 text-[11px] font-medium transition disabled:opacity-50 ${
+              className={`ui-press inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-xs font-medium disabled:opacity-50 ${
                 activeThinkingEnabled
                   ? openMenu === 'thinking'
-                    ? theme.activeTab
-                    : 'border-zinc-800/90 bg-zinc-950/60 text-zinc-200 hover:border-zinc-700'
-                  : 'border-transparent bg-transparent text-zinc-500 hover:bg-zinc-800/60 hover:text-zinc-300'
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)]'
+                    : 'bg-[var(--bg-canvas)]/70 text-[var(--ink-primary)] hover:bg-[var(--bg-surface-hover)]'
+                  : 'text-[var(--ink-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--ink-primary)]'
               }`}
             >
-              <Brain className="h-3 w-3 shrink-0" />
+              <Brain className="h-3.5 w-3.5 shrink-0" />
               <span>
                 {!activeThinkingEnabled
                   ? t.thinkingOffShort
@@ -551,7 +515,7 @@ export function ComposerBar({
               </span>
               {availableEfforts.length > 0 && (
                 <ChevronDown
-                  className={`h-3 w-3 shrink-0 text-zinc-500 transition-transform ${
+                  className={`h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)] transition-transform duration-200 ${
                     openMenu === 'thinking' ? 'rotate-180' : ''
                   }`}
                 />
@@ -559,23 +523,43 @@ export function ComposerBar({
             </button>
           </div>
 
-          {/* Right: Subtle Terminal Sync Icon + Circular Send / Stop Button */}
+          {/* Right: Quick Visualize + Terminal Sync + Primary Cobalt Send Button */}
           <div className="flex shrink-0 items-center gap-1.5">
+            {onQuickVisualize && (
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => {
+                  setOpenMenu(null);
+                  if (!draftInput.trim() && !hasMessages) {
+                    onDraftInputChange(t.visualComposerEmptyDraft);
+                    textareaRef.current?.focus();
+                  } else {
+                    onQuickVisualize();
+                  }
+                }}
+                aria-label={t.visualComposerTooltip}
+                title={t.visualComposerTooltip}
+                className="ui-press inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--accent-ink)] disabled:opacity-40"
+              >
+                <GitBranch className="h-4 w-4 shrink-0" />
+              </button>
+            )}
             <button
               type="button"
               onClick={onToggleAutoAttachTerminal}
               aria-pressed={autoAttachTerminal}
               aria-label={t.labSyncShort}
               title={autoAttachTerminal ? t.labSyncTooltipOn : t.labSyncTooltipOff}
-              className={`inline-flex h-8 items-center justify-center gap-1 rounded-full border px-2.5 text-[11px] transition ${
+              className={`ui-press inline-flex h-8 items-center justify-center gap-1.5 rounded-full px-2.5 text-xs font-medium ${
                 autoAttachTerminal
-                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                  : 'border-transparent text-zinc-500 hover:bg-zinc-800/70 hover:text-zinc-200'
+                  ? 'bg-[var(--status-ok-bg)] text-[var(--status-ok-ink)]'
+                  : 'text-[var(--ink-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--ink-primary)]'
               }`}
             >
               <Terminal className="h-3.5 w-3.5 shrink-0" />
               {autoAttachTerminal && (
-                <span className="font-mono text-[10px]">
+                <span className="tabular-nums-mono text-xs">
                   {terminalLineCount > 0 ? `${terminalLineCount}` : 'ON'}
                 </span>
               )}
@@ -587,7 +571,7 @@ export function ComposerBar({
                 onClick={onCancelTurn}
                 title={t.stop}
                 aria-label={t.stop}
-                className="flex h-8 w-8 items-center justify-center rounded-full border border-red-500/40 bg-red-500/15 text-red-200 transition hover:bg-red-500/25"
+                className="ui-press flex h-8 w-8 items-center justify-center rounded-full bg-[var(--status-err-bg)] text-[var(--status-err-ink)] hover:brightness-110"
               >
                 <Square className="h-3 w-3 fill-current" />
               </button>
@@ -601,7 +585,7 @@ export function ComposerBar({
                 }}
                 title={t.send}
                 aria-label={t.send}
-                className={`flex h-8 w-8 items-center justify-center rounded-full transition disabled:cursor-not-allowed disabled:opacity-30 ${theme.sendBtn}`}
+                className="ui-press flex h-8 w-8 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-on-solid)] hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-35"
               >
                 <ArrowUp className="h-4 w-4 stroke-[2.25]" />
               </button>

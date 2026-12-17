@@ -1,8 +1,10 @@
 import {
   Children,
+  Suspense,
   cloneElement,
   createContext,
   isValidElement,
+  lazy,
   useContext,
   useEffect,
   useMemo,
@@ -32,11 +34,17 @@ import sql from 'highlight.js/lib/languages/sql';
 import typescript from 'highlight.js/lib/languages/typescript';
 import xml from 'highlight.js/lib/languages/xml';
 import yaml from 'highlight.js/lib/languages/yaml';
-import { Check, Copy, Play } from 'lucide-react';
+import { Check, Copy, GitBranch, Loader2, Play } from 'lucide-react';
 import type { Locale } from '../../shared/types.js';
 import { MESSAGES } from '../i18n.js';
+import { showToast } from './ToastHost.js';
+
+const LazyVisualDiagramCard = lazy(() => import('./visual/VisualDiagramCard.js'));
 import { BLUR_IN_CONFIG, SURFACE_UNITS } from '../streaming/config.js';
-import { stabilizeStreamingMarkdown } from '../streaming/markdownStabilizer.js';
+import {
+  normalizeMarkdownFences,
+  stabilizeStreamingMarkdown,
+} from '../streaming/markdownStabilizer.js';
 import { prefersReducedMotion, subscribeFrame } from '../streaming/rafHub.js';
 import { StreamText } from '../streaming/StreamText.js';
 import { PacedBuffer } from '../streaming/units.js';
@@ -84,6 +92,7 @@ interface MarkdownMessageProps {
   locale: Locale;
   content: string;
   onRunInTerminal?: (command: string) => void;
+  onAskTutorFromVisual?: (prompt: string) => void;
   streaming?: boolean;
   isDone?: boolean;
   replayKey?: number | string;
@@ -145,6 +154,12 @@ function CodeBlock({
     try {
       await navigator.clipboard.writeText(rawCode);
       setCopied(true);
+      showToast(
+        locale === 'zh'
+          ? `已复制 ${lang ? lang.toUpperCase() + ' ' : ''}代码块`
+          : `Copied ${lang ? lang.toUpperCase() + ' ' : ''}code block`,
+        'success',
+      );
       setTimeout(() => setCopied(false), 1500);
     } catch {
       // Clipboard may be unavailable in insecure context
@@ -152,9 +167,9 @@ function CodeBlock({
   }
 
   return (
-    <div className="my-2.5 overflow-hidden rounded-xl border border-zinc-800/80 bg-[#0d0d11]">
-      <div className="flex items-center justify-between border-b border-zinc-800/70 bg-zinc-900/50 px-3 py-1.5 text-[11px] text-zinc-400">
-        <span className="font-mono uppercase tracking-wider text-zinc-500">
+    <div className="my-3 overflow-hidden rounded-xl bg-[var(--bg-code)]">
+      <div className="flex items-center justify-between border-b border-[var(--hairline)] bg-[var(--bg-surface)]/80 px-3.5 py-1.5 text-xs text-[var(--ink-muted)]">
+        <span className="tabular-nums-mono uppercase tracking-wider text-[var(--ink-secondary)]">
           {lang || 'text'}
         </span>
         <div className="flex items-center gap-1.5">
@@ -162,7 +177,7 @@ function CodeBlock({
             <button
               type="button"
               onClick={() => onRunInTerminal(rawCode)}
-              className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-300 transition hover:bg-emerald-500/20"
+              className="ui-press inline-flex items-center gap-1 rounded-md bg-[var(--accent-soft)] px-2.5 py-0.5 text-xs font-medium text-[var(--accent-ink)] hover:bg-[var(--accent-soft-hover)]"
               title={t.runInLab}
             >
               <Play className="h-3 w-3" />
@@ -172,16 +187,20 @@ function CodeBlock({
           <button
             type="button"
             onClick={handleCopy}
-            className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-200"
+            className={`ui-press inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium ${
+              copied
+                ? 'bg-[var(--status-ok-bg)] text-[var(--status-ok-ink)]'
+                : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--ink-primary)]'
+            }`}
           >
-            {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+            {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
             {copied ? t.copied : t.copy}
           </button>
         </div>
       </div>
       <pre>
         {streamingCode ? (
-          <code className={`${className ?? ''} text-zinc-200`}>
+          <code className={`${className ?? ''} text-[var(--ink-primary)]`}>
             <StreamText
               text={rawCode}
               isDone={Boolean(codeDone)}
@@ -203,12 +222,50 @@ function CodeBlock({
 interface MarkdownRenderContextValue {
   locale: Locale;
   onRunInTerminal?: (command: string) => void;
+  onAskTutorFromVisual?: (prompt: string) => void;
   streaming: boolean;
   isDone: boolean;
   birthMap: Map<number, number>;
   codeBirthMap: Map<number, number>;
   replayKey: number | string;
   cursor: { offset: number; codeBlocks: number };
+}
+
+function VisualLoadingSkeleton({
+  locale,
+  rawMeta,
+}: {
+  locale: Locale;
+  rawMeta?: string;
+}) {
+  const t = MESSAGES[locale];
+  let title: string | null = null;
+  if (rawMeta) {
+    try {
+      const parsed = JSON.parse(rawMeta) as { title?: string | null };
+      if (parsed.title) title = parsed.title;
+    } catch {
+      // ignore
+    }
+  }
+  return (
+    <div className="my-3 overflow-hidden rounded-xl bg-[var(--bg-surface)] px-4 py-3.5">
+      <div className="flex items-center gap-2 text-xs text-[var(--ink-primary)]">
+        <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent-ink)]">
+          <GitBranch className="h-3.5 w-3.5" />
+        </span>
+        <span className="font-medium">
+          {title ? `${t.visualBuildingTitle} ${title}` : t.visualBuildingTitle}
+        </span>
+        <Loader2 className="ml-auto h-3.5 w-3.5 animate-spin text-[var(--accent-ink)]" />
+      </div>
+      <div className="mt-3 grid grid-cols-3 gap-2 opacity-60">
+        <div className="h-10 rounded-lg bg-[var(--bg-surface-hover)]" />
+        <div className="h-10 rounded-lg bg-[var(--bg-surface-hover)]/70" />
+        <div className="h-10 rounded-lg bg-[var(--bg-surface-hover)]" />
+      </div>
+    </div>
+  );
 }
 
 const MarkdownRenderContext = createContext<MarkdownRenderContextValue | null>(null);
@@ -283,13 +340,37 @@ function MdCode({ className, children, ...props }: ComponentPropsWithoutRef<'cod
   const ctx = useContext(MarkdownRenderContext);
   const isBlock = Boolean(className) || String(children).includes('\n');
   if (!isBlock) {
+    const inlineText = extractPlainText(children);
+    const keepTogether = inlineText.length > 0 && inlineText.length <= 24;
     return (
-      <code className={className} {...props}>
+      <code
+        className={`${className ?? ''} ${keepTogether ? 'whitespace-nowrap' : ''}`.trim() || undefined}
+        {...props}
+      >
         {children}
       </code>
     );
   }
   const locale = ctx?.locale ?? 'zh';
+  const langMatch = /language-([\w-]+)/.exec(className || '');
+  const lang = (langMatch?.[1] || '').toLowerCase();
+  const rawCode = extractPlainText(children).replace(/\n$/, '');
+
+  if (lang === 'visual-loading') {
+    return <VisualLoadingSkeleton locale={locale} rawMeta={rawCode} />;
+  }
+  if (lang === 'visual' || lang === 'visual-diagram') {
+    return (
+      <Suspense fallback={<VisualLoadingSkeleton locale={locale} />}>
+        <LazyVisualDiagramCard
+          raw={rawCode}
+          locale={locale}
+          onAskTutor={ctx?.onAskTutorFromVisual}
+        />
+      </Suspense>
+    );
+  }
+
   const codeIdx = ctx ? ctx.cursor.codeBlocks++ : 0;
   return (
     <CodeBlock
@@ -324,16 +405,19 @@ function SettledMarkdown({
   locale,
   content,
   onRunInTerminal,
+  onAskTutorFromVisual,
 }: {
   locale: Locale;
   content: string;
   onRunInTerminal?: (command: string) => void;
+  onAskTutorFromVisual?: (prompt: string) => void;
 }) {
   const birthMapRef = useRef<Map<number, number>>(new Map());
   const codeBirthMapRef = useRef<Map<number, number>>(new Map());
   const ctx: MarkdownRenderContextValue = {
     locale,
     onRunInTerminal,
+    onAskTutorFromVisual,
     streaming: false,
     isDone: true,
     birthMap: birthMapRef.current,
@@ -341,6 +425,8 @@ function SettledMarkdown({
     replayKey: 0,
     cursor: { offset: 0, codeBlocks: 0 },
   };
+
+  const normalizedContent = useMemo(() => normalizeMarkdownFences(content), [content]);
 
   return (
     <MarkdownRenderContext.Provider value={ctx}>
@@ -350,7 +436,7 @@ function SettledMarkdown({
           rehypePlugins={REHYPE_PLUGINS}
           components={STABLE_MD_COMPONENTS}
         >
-          {content}
+          {normalizedContent}
         </ReactMarkdown>
       </div>
     </MarkdownRenderContext.Provider>
@@ -362,6 +448,7 @@ function StreamingMarkdown({
   content,
   isDone,
   onRunInTerminal,
+  onAskTutorFromVisual,
   replayKey = 0,
   onSettled,
 }: {
@@ -369,6 +456,7 @@ function StreamingMarkdown({
   content: string;
   isDone: boolean;
   onRunInTerminal?: (command: string) => void;
+  onAskTutorFromVisual?: (prompt: string) => void;
   replayKey?: number | string;
   onSettled?: () => void;
 }) {
@@ -442,6 +530,7 @@ function StreamingMarkdown({
   const ctx: MarkdownRenderContextValue = {
     locale,
     onRunInTerminal,
+    onAskTutorFromVisual,
     streaming: true,
     isDone: visibleState.bufferDone,
     birthMap: birthMapRef.current,
@@ -469,6 +558,7 @@ export function MarkdownMessage({
   locale,
   content,
   onRunInTerminal,
+  onAskTutorFromVisual,
   streaming = false,
   isDone = true,
   replayKey = 0,
@@ -480,6 +570,7 @@ export function MarkdownMessage({
         locale={locale}
         content={content}
         onRunInTerminal={onRunInTerminal}
+        onAskTutorFromVisual={onAskTutorFromVisual}
       />
     );
   }
@@ -490,6 +581,7 @@ export function MarkdownMessage({
       content={content}
       isDone={isDone}
       onRunInTerminal={onRunInTerminal}
+      onAskTutorFromVisual={onAskTutorFromVisual}
       replayKey={replayKey}
       onSettled={onSettled}
     />
