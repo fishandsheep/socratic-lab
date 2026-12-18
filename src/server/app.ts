@@ -6,10 +6,19 @@ import type {
   AgentId,
   LabEnvironmentState,
   LabSetupResult,
+  LearnerRolePreset,
+  LearningDepth,
   Locale,
   StreamEvent,
   TutorMode,
+  TutorStylePreset,
+  UserProfileInput,
 } from '../shared/types.js';
+import {
+  VALID_LEARNER_ROLES,
+  VALID_LEARNING_DEPTHS,
+  VALID_TUTOR_STYLES,
+} from '../shared/socratic.js';
 import {
   AuthManager,
   getClientAddress,
@@ -35,6 +44,9 @@ const MIME_TYPES: Record<string, string> = {
 
 const VALID_AGENTS = new Set<AgentId>(['antigravity', 'opencode', 'codex']);
 const VALID_MODES = new Set<TutorMode>(['socratic', 'direct']);
+const VALID_DEPTH_SET = new Set<LearningDepth>(VALID_LEARNING_DEPTHS);
+const VALID_ROLE_SET = new Set<LearnerRolePreset>(VALID_LEARNER_ROLES);
+const VALID_STYLE_SET = new Set<TutorStylePreset>(VALID_TUTOR_STYLES);
 
 export interface AppDependencies {
   store: LearningStore;
@@ -119,6 +131,68 @@ export function createApp(deps: AppDependencies): Hono {
     }
   });
 
+  api.get('/profile', (c) => {
+    return c.json({ profile: store.getUserProfile() });
+  });
+
+  api.put('/profile', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as Partial<UserProfileInput>;
+
+    if (body.learnerRole !== undefined && !VALID_ROLE_SET.has(body.learnerRole)) {
+      return c.json({ error: 'Invalid learnerRole' }, 400);
+    }
+    if (body.tutorStyle !== undefined && !VALID_STYLE_SET.has(body.tutorStyle)) {
+      return c.json({ error: 'Invalid tutorStyle' }, 400);
+    }
+    if (body.defaultDepth !== undefined && !VALID_DEPTH_SET.has(body.defaultDepth)) {
+      return c.json({ error: 'Invalid defaultDepth' }, 400);
+    }
+
+    const profile = store.saveUserProfile({
+      learnerRole: body.learnerRole,
+      learnerBackground: body.learnerBackground,
+      tutorStyle: body.tutorStyle,
+      tutorStyleNote: body.tutorStyleNote,
+      defaultDepth: body.defaultDepth,
+    });
+    return c.json({ profile });
+  });
+
+  api.post('/topics/refresh', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      agentId?: AgentId;
+      modelId?: string | null;
+      locale?: Locale;
+      excludeTitles?: string[];
+      focusDomain?: string | null;
+    };
+
+    const agentId: AgentId =
+      body.agentId && VALID_AGENTS.has(body.agentId) ? body.agentId : 'antigravity';
+    const locale: Locale = body.locale === 'en' ? 'en' : 'zh';
+    const excludeTitles = Array.isArray(body.excludeTitles)
+      ? body.excludeTitles
+          .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+          .slice(0, 24)
+      : [];
+
+    try {
+      const topics = await orchestrator.suggestStarterTopics({
+        agentId,
+        modelId: body.modelId ?? null,
+        locale,
+        excludeTitles,
+        focusDomain: typeof body.focusDomain === 'string' ? body.focusDomain : null,
+      });
+      return c.json({ topics });
+    } catch (err) {
+      return c.json(
+        { error: err instanceof Error ? err.message : String(err) },
+        502,
+      );
+    }
+  });
+
   api.get('/sessions', (c) => {
     const sessions = store.listSessions();
     return c.json({ sessions });
@@ -133,12 +207,18 @@ export function createApp(deps: AppDependencies): Hono {
       reasoningEffort?: string | null;
       thinkingEnabled?: boolean;
       tutorMode?: TutorMode;
+      learningDepth?: LearningDepth;
+      depthConfirmed?: boolean;
     };
 
     const agentId: AgentId =
       body.agentId && VALID_AGENTS.has(body.agentId) ? body.agentId : 'antigravity';
     const tutorMode: TutorMode =
       body.tutorMode && VALID_MODES.has(body.tutorMode) ? body.tutorMode : 'socratic';
+    const learningDepth =
+      body.learningDepth && VALID_DEPTH_SET.has(body.learningDepth)
+        ? body.learningDepth
+        : undefined;
 
     const session = store.createSession({
       title: body.title,
@@ -148,6 +228,8 @@ export function createApp(deps: AppDependencies): Hono {
       reasoningEffort: body.reasoningEffort ?? null,
       thinkingEnabled: body.thinkingEnabled,
       tutorMode,
+      learningDepth,
+      depthConfirmed: body.depthConfirmed,
     });
     return c.json({ session }, 201);
   });
@@ -180,6 +262,8 @@ export function createApp(deps: AppDependencies): Hono {
       reasoningEffort?: string | null;
       thinkingEnabled?: boolean;
       tutorMode?: TutorMode;
+      learningDepth?: LearningDepth;
+      depthConfirmed?: boolean;
     };
 
     if (body.agentId && !VALID_AGENTS.has(body.agentId)) {
@@ -187,6 +271,9 @@ export function createApp(deps: AppDependencies): Hono {
     }
     if (body.tutorMode && !VALID_MODES.has(body.tutorMode)) {
       return c.json({ error: 'Invalid tutorMode' }, 400);
+    }
+    if (body.learningDepth !== undefined && !VALID_DEPTH_SET.has(body.learningDepth)) {
+      return c.json({ error: 'Invalid learningDepth' }, 400);
     }
 
     const updated = store.updateSession(id, {
@@ -197,6 +284,8 @@ export function createApp(deps: AppDependencies): Hono {
       reasoningEffort: body.reasoningEffort,
       thinkingEnabled: body.thinkingEnabled,
       tutorMode: body.tutorMode,
+      learningDepth: body.learningDepth,
+      depthConfirmed: body.depthConfirmed,
     });
     if (!updated) {
       return c.json({ error: 'Session not found' }, 404);
@@ -264,6 +353,7 @@ export function createApp(deps: AppDependencies): Hono {
       terminalContext?: string | null;
       labEnv?: LabEnvironmentState | null;
       locale?: Locale;
+      isConceptEntry?: boolean;
     };
 
     const content = body.content?.trim();
@@ -278,6 +368,7 @@ export function createApp(deps: AppDependencies): Hono {
         terminalContext: body.terminalContext ?? null,
         labEnv: body.labEnv ?? null,
         locale: body.locale === 'en' ? 'en' : 'zh',
+        isConceptEntry: Boolean(body.isConceptEntry),
       });
       const session = store.getSession(id);
       return c.json({ ...result, session }, 202);

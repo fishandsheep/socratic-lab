@@ -1,10 +1,15 @@
 # Handoff — Socratic Lab
 
-> Updated: 2026-12-14 (after `orch-review` quality gate passed)
+> Updated: 2026-12-18 (after Iteration 2 — Personalized Socratic Learning Loop + `orch-review` quality gate passed)
 
 ## Current State
-Socratic Lab has completed the full `/orch` pipeline (`brief → takeover → outclass → ship → review`), passed all 7 automated tests and real Chromium 159 end-to-end checks, and is ready for personal daily use:
-- **Socratic AI Tutor**: Jane Street `socratic-tutor` pedagogy with one-click Chinese / English (`中 / EN`) UI, prompt, and export switching, structured 0–5 Skill Map auto-parsing (deduplicated latest map) & persistent progress drawer, Direct Q&A escape hatch, collapsible reasoning traces, tool call timelines, and interactive permission approval cards.
+Socratic Lab has completed Iteration 1 & Iteration 2 through the `/orch` pipeline (`brief → ship → review`), passed all 28 automated tests and real Chromium desktop/mobile end-to-end checks, and is ready for personal daily use:
+- **Personalized Socratic Learning Loop (Iteration 2)**:
+  - **Learner Profile & AI Tutor Persona**: SQLite-persisted `settings` (`GET/PUT /api/profile`) combining learner role (`elementary` / `middle_high` / `university` / `career_switch` / `engineer` / `custom` + background note), AI tutor style (`plain` / `concise` / `vivid` / `rigorous` / `custom` + style note), and global default depth. Editable anytime via the `ProfileModal` and injected live into every turn (`[Learning Context]`).
+  - **Atomic Single-Concept Starter Topics + AI Refresh**: Curated 8 focused single-concept starter cards (splitting broad topics like HTTPS/TLS/Crypto into atomic 10–15 min concepts) plus welcome-screen optional domain filter and `AI Refresh` (`POST /api/topics/refresh`) powered by an isolated ephemeral agent subprocess with history deduplication and `localStorage` caching.
+  - **Concept Intro → Interactive Depth Picker → Turn-Paced Socratic Loop**: On Turn 1 in Socratic mode (only when clearly learning a concept; debugging/concrete questions skip directly to Q&A), AI gives a concise 3-bullet icebreaker + ```` ```depth-picker ```` interactive card (`shallow` 3–4 turns / `medium` 5–7 turns / `deep` 8–12 turns). Backend tracks Q&A turns and enforces pacing; users can also switch depth mid-session from the active-session header.
+  - **Post-Mastery Related Concepts (`next-concepts`)**: At target wrap-up or on demand, AI emits interactive ```` ```next-concepts ```` cards that one-click launch a focused follow-up learning session.
+- **Socratic AI Tutor**: Jane Street `socratic-tutor` pedagogy with one-click Chinese / English (`中 / EN`) UI, prompt, and export switching, structured 0–5 Skill Map auto-parsing (deduplicated latest map) & persistent progress drawer, interactive ```` ```visual ```` diagram engine, Direct Q&A escape hatch, collapsible reasoning traces, tool call timelines, and interactive permission approval cards.
 - **Unified Local Agents**:
   - `Antigravity CLI (agy acp)`: live-verified streaming + coalesced pre-turn model discovery (20 models, accurate default selection).
   - `OpenCode (opencode acp)`: live-verified streaming + coalesced pre-turn model discovery (27 models).

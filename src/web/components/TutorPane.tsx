@@ -9,17 +9,20 @@ import {
   Compass,
   Copy,
   Download,
+  Gauge,
   Languages,
   Loader2,
   Moon,
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
+  RefreshCw,
   RotateCcw,
   SendToBack,
   Sparkles,
   Sun,
   Terminal,
+  UserCog,
   Wrench,
   X,
   XCircle,
@@ -31,14 +34,22 @@ import type {
   AgentModelOption,
   AgentStatusState,
   ApprovalRequest,
+  LearningDepth,
   Locale,
   MessageRecord,
+  NextConceptItem,
   SessionRecord,
+  SuggestedTopicItem,
   ToolCallRecord,
   TutorMode,
   UsageInfo,
 } from '../../shared/types.js';
-import { SOCRATIC_QUICK_ACTIONS, STARTER_TOPICS } from '../../shared/socratic.js';
+import {
+  LEARNING_DEPTH_META,
+  mapStarterTopicsToItems,
+  SOCRATIC_QUICK_ACTIONS,
+  VALID_LEARNING_DEPTHS,
+} from '../../shared/socratic.js';
 import { MESSAGES } from '../i18n.js';
 import type { ThemeMode } from '../theme.js';
 import { SURFACE_UNITS } from '../streaming/config.js';
@@ -84,6 +95,11 @@ interface TutorPaneProps {
   activeReasoningEffort: string | null;
   activeThinkingEnabled: boolean;
   activeTutorMode: TutorMode;
+  activeLearningDepth: LearningDepth;
+  confirmingDepth: boolean;
+  aiTopics: SuggestedTopicItem[] | null;
+  refreshingTopics: boolean;
+  topicFocusDomain: string;
   messages: MessageRecord[];
   streaming: StreamingDraft | null;
   pendingApprovals: ApprovalRequest[];
@@ -109,10 +125,17 @@ interface TutorPaneProps {
   onChangeReasoningEffort: (effort: string) => void;
   onToggleThinking: () => void;
   onChangeTutorMode: (mode: TutorMode) => void;
+  onChangeLearningDepth: (depth: LearningDepth) => void;
+  onOpenProfileModal: () => void;
+  onTopicFocusDomainChange: (val: string) => void;
+  onRefreshTopics: () => void;
+  onResetTopics: () => void;
+  onSelectDepth: (depth: LearningDepth) => void;
+  onStartConceptSession: (concept: NextConceptItem) => void;
   onSendMessage: (text: string) => void;
   onRetryLastTurn: () => void;
   onStreamingSettled: () => void;
-  onPickStarterTopic: (prompt: string) => void;
+  onPickStarterTopic: (topic: { title: string; prompt: string }) => void;
   onSendLastRunOutput: () => void;
   onDismissLastRun: () => void;
   onDiagnoseLabSetup: () => void;
@@ -326,6 +349,11 @@ export function TutorPane(props: TutorPaneProps) {
     activeReasoningEffort,
     activeThinkingEnabled,
     activeTutorMode,
+    activeLearningDepth,
+    confirmingDepth,
+    aiTopics,
+    refreshingTopics,
+    topicFocusDomain,
     messages,
     streaming,
     pendingApprovals,
@@ -351,6 +379,13 @@ export function TutorPane(props: TutorPaneProps) {
     onChangeReasoningEffort,
     onToggleThinking,
     onChangeTutorMode,
+    onChangeLearningDepth,
+    onOpenProfileModal,
+    onTopicFocusDomainChange,
+    onRefreshTopics,
+    onResetTopics,
+    onSelectDepth,
+    onStartConceptSession,
     onSendMessage,
     onRetryLastTurn,
     onStreamingSettled,
@@ -379,10 +414,30 @@ export function TutorPane(props: TutorPaneProps) {
   const isAtBottomRef = useRef(true);
   const [showJumpLatest, setShowJumpLatest] = useState(false);
   const [dismissedNotInstalledAgent, setDismissedNotInstalledAgent] = useState<string | null>(null);
+  const [depthMenuOpen, setDepthMenuOpen] = useState(false);
+  const depthMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setDismissedNotInstalledAgent(null);
   }, [activeAgentId]);
+
+  useEffect(() => {
+    if (!depthMenuOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (depthMenuRef.current && !depthMenuRef.current.contains(e.target as Node)) {
+        setDepthMenuOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDepthMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [depthMenuOpen]);
 
   const shouldAnimateWelcome = useRef(!hasPlayedWelcomeEntry).current;
   useEffect(() => {
@@ -421,6 +476,11 @@ export function TutorPane(props: TutorPaneProps) {
   const lastAssistantId = [...messages]
     .reverse()
     .find((m) => m.role === 'assistant')?.id;
+  const lastMessageId = messages[messages.length - 1]?.id;
+
+  const displayedTopics: SuggestedTopicItem[] =
+    aiTopics && aiTopics.length > 0 ? aiTopics : mapStarterTopicsToItems(locale);
+  const activeDepthMeta = LEARNING_DEPTH_META[activeLearningDepth];
 
   return (
     <main className="relative flex h-full min-w-0 flex-1 flex-col bg-[var(--bg-canvas)]">
@@ -486,6 +546,73 @@ export function TutorPane(props: TutorPaneProps) {
               },
             ]}
           />
+
+          {session && activeTutorMode === 'socratic' && (
+            <div ref={depthMenuRef} className="relative">
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => setDepthMenuOpen((v) => !v)}
+                title={t.depthHeaderTooltip}
+                aria-expanded={depthMenuOpen}
+                className="ui-press inline-flex h-8 items-center gap-1 rounded-lg bg-[var(--bg-surface)] px-2 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--ink-primary)] disabled:opacity-50"
+              >
+                <Gauge className="h-3.5 w-3.5 text-[var(--accent-ink)]" />
+                <span className="hidden sm:inline">{activeDepthMeta.shortLabel[locale]}</span>
+                <ChevronDown className="h-3 w-3 text-[var(--ink-muted)]" />
+              </button>
+              {depthMenuOpen && (
+                <div
+                  role="menu"
+                  className="ui-popover-down absolute top-full right-0 z-40 mt-1.5 w-56 rounded-xl bg-[var(--bg-elevated)] p-1.5 shadow-xl ring-1 ring-[var(--hairline-strong)]"
+                >
+                  {VALID_LEARNING_DEPTHS.map((depthId) => {
+                    const meta = LEARNING_DEPTH_META[depthId];
+                    const selected = depthId === activeLearningDepth;
+                    return (
+                      <button
+                        key={depthId}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setDepthMenuOpen(false);
+                          if (depthId !== activeLearningDepth) {
+                            onChangeLearningDepth(depthId);
+                          }
+                        }}
+                        className={`ui-press flex w-full flex-col rounded-lg px-2.5 py-2 text-left text-xs ${
+                          selected
+                            ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)]'
+                            : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold">{meta.label[locale]}</span>
+                          <span className="tabular-nums-mono text-xs opacity-80">
+                            {meta.roundsText[locale]}
+                          </span>
+                        </div>
+                        <span className="mt-0.5 text-xs text-[var(--ink-muted)]">
+                          {meta.summary[locale]}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={onOpenProfileModal}
+            title={t.profileBtnTitle}
+            aria-label={t.profileBtnLabel}
+            className="ui-press hidden h-8 items-center gap-1 rounded-lg px-2 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)] lg:inline-flex"
+          >
+            <UserCog className="h-3.5 w-3.5 text-[var(--accent-ink)]" />
+            <span>{t.profileBtnLabel}</span>
+          </button>
 
           <div className="mx-0.5 hidden h-4 w-px bg-[var(--hairline)] sm:block" />
 
@@ -659,13 +786,69 @@ export function TutorPane(props: TutorPaneProps) {
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {STARTER_TOPICS.map((topic, idx) => (
+              <div className="mb-3 flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={topicFocusDomain}
+                  disabled={refreshingTopics}
+                  onChange={(e) => onTopicFocusDomainChange(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !refreshingTopics) {
+                      e.preventDefault();
+                      onRefreshTopics();
+                    }
+                  }}
+                  placeholder={t.topicsDomainPlaceholder}
+                  className="min-w-[180px] flex-1 rounded-xl bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--ink-primary)] outline-none ring-1 ring-[var(--hairline)] transition focus:ring-[var(--accent-ring)] disabled:opacity-50"
+                />
+                <div className="flex items-center gap-1.5">
+                  {aiTopics && aiTopics.length > 0 && (
+                    <>
+                      <span className="rounded-lg bg-[var(--accent-soft)] px-2 py-1 text-xs font-medium text-[var(--accent-ink)]">
+                        {t.topicsAiBadge}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={refreshingTopics}
+                        onClick={onResetTopics}
+                        className="ui-press rounded-lg px-2 py-1.5 text-xs font-medium text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)] disabled:opacity-45"
+                      >
+                        {t.topicsResetDefaultBtn}
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    disabled={refreshingTopics || isBusy}
+                    onClick={onRefreshTopics}
+                    className="ui-press inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-ink)] hover:bg-[var(--accent-soft-hover)] disabled:opacity-55"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${
+                        refreshingTopics && !reducedMotion ? 'animate-spin' : ''
+                      }`}
+                    />
+                    <span>{refreshingTopics ? t.topicsRefreshingBtn : t.topicsRefreshBtn}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div
+                className={`grid grid-cols-1 gap-3 transition-opacity duration-200 sm:grid-cols-2 ${
+                  refreshingTopics ? 'pointer-events-none opacity-55' : 'opacity-100'
+                }`}
+              >
+                {displayedTopics.map((topic, idx) => (
                   <button
                     key={topic.id}
                     type="button"
-                    disabled={isBusy}
-                    onClick={() => onPickStarterTopic(topic.prompt[locale])}
+                    disabled={isBusy || refreshingTopics}
+                    onClick={() =>
+                      onPickStarterTopic({
+                        title: topic.title,
+                        prompt: topic.prompt,
+                      })
+                    }
                     style={
                       shouldAnimateWelcome
                         ? ({ ['--stagger-i' as string]: idx } as React.CSSProperties)
@@ -681,14 +864,14 @@ export function TutorPane(props: TutorPaneProps) {
                           {String(idx + 1).padStart(2, '0')}
                         </span>
                         <span className="text-[var(--ink-muted)]">
-                          {topic.tag[locale]}
+                          {topic.tag}
                         </span>
                       </div>
                       <div className="mt-1.5 text-[14px] font-semibold leading-snug text-[var(--ink-primary)]">
-                        {topic.title[locale]}
+                        {topic.title}
                       </div>
                       <div className="mt-1 line-clamp-2 text-xs leading-relaxed text-[var(--ink-secondary)]">
-                        {topic.description[locale]}
+                        {topic.description}
                       </div>
                     </div>
                   </button>
@@ -741,6 +924,17 @@ export function TutorPane(props: TutorPaneProps) {
                       content={msg.content}
                       onRunInTerminal={onRunInTerminal}
                       onAskTutorFromVisual={onAskTutorFromVisual}
+                      onSelectDepth={onSelectDepth}
+                      onStartConceptSession={onStartConceptSession}
+                      defaultDepth={activeLearningDepth}
+                      activeDepth={activeLearningDepth}
+                      depthInteractive={
+                        msg.id === lastAssistantId &&
+                        msg.id === lastMessageId &&
+                        !streaming &&
+                        !session?.depthConfirmed
+                      }
+                      cardsDisabled={isBusy || confirmingDepth}
                     />
                   </div>
                   <SettledMessageActions
@@ -793,6 +987,12 @@ export function TutorPane(props: TutorPaneProps) {
                       content={streaming.content}
                       onRunInTerminal={onRunInTerminal}
                       onAskTutorFromVisual={onAskTutorFromVisual}
+                      onSelectDepth={onSelectDepth}
+                      onStartConceptSession={onStartConceptSession}
+                      defaultDepth={activeLearningDepth}
+                      activeDepth={activeLearningDepth}
+                      depthInteractive={false}
+                      cardsDisabled={true}
                       streaming
                       isDone={Boolean(streaming.isDone)}
                       replayKey={streaming.replayKey ?? streaming.messageId}

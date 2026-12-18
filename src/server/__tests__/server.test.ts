@@ -13,7 +13,9 @@ import { createApp } from '../app.js';
 import {
   formatTurnPrompt,
   getSessionWorkspaceDir,
+  parseDepthPickerSpec,
   parseLabSetupPlan,
+  parseNextConceptsSpec,
   parseSkillMapFromMarkdown,
   stripLabSetupBlocks,
 } from '../../shared/socratic.js';
@@ -472,6 +474,8 @@ rl.on('line', (line) => {
         thinkingEnabled: true,
         remoteSessionId: null,
         tutorMode: 'socratic',
+        learningDepth: 'medium',
+        depthConfirmed: true,
         skillMap: latest,
         createdAt: 1,
         updatedAt: 2,
@@ -725,5 +729,408 @@ rl.on('line', (line) => {
     });
     assert.ok(prompt.includes('workspace_dir=~/labs/38ca1a74-985'));
     assert.ok(prompt.includes('disk_free=52M free (35% used)'));
+  });
+
+  it('persists UserProfile and session depth in SQLite, validates /api/profile, and injects live learning context', async () => {
+    const dbPath = join(tempDir, 'profile-depth.db');
+    const store1 = new LearningStore(dbPath);
+    const auth = new AuthManager({
+      token: 'super-secret-test-token-123456',
+      tokenSource: 'env',
+      requireAuthLocal: false,
+    });
+
+    const capturedPrompts: string[] = [];
+    const capturingAdapter: AgentAdapter = {
+      ...createStubAdapter(),
+      async sendTurn(opts) {
+        capturedPrompts.push(opts.prompt);
+        if (capturedPrompts.length === 1) {
+          opts.emit({
+            type: 'text_delta',
+            delta:
+              '破冰速览\n\n```depth-picker\n{"concept":"TLS 证书链","defaultDepth":"deep"}\n```',
+          });
+        } else {
+          opts.emit({ type: 'text_delta', delta: '第一道苏格拉底追问？' });
+        }
+        return { stopReason: 'end_turn' };
+      },
+    };
+
+    const orchestrator = new AgentOrchestrator(store1, process.cwd(), [capturingAdapter]);
+    const app = createApp({
+      store: store1,
+      auth,
+      orchestrator,
+      labDistros: new LabDistroManager(tempDir),
+    });
+
+    // Reject invalid profile enums
+    const invalidRes = await app.request('http://127.0.0.1:3737/api/profile', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ learnerRole: 'astronaut' }),
+    });
+    assert.equal(invalidRes.status, 400);
+
+    // Save valid profile + AI persona + default depth
+    const putRes = await app.request('http://127.0.0.1:3737/api/profile', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        learnerRole: 'engineer',
+        learnerBackground: '8年后端经验，熟悉 Go/Linux',
+        tutorStyle: 'concise',
+        tutorStyleNote: '直接切入机制和边界反例',
+        defaultDepth: 'deep',
+      }),
+    });
+    assert.equal(putRes.status, 200);
+
+    // Newly created session inherits defaultDepth from profile
+    const createRes = await app.request('http://127.0.0.1:3737/api/sessions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ title: 'TLS 证书链', topic: 'TLS 证书链', agentId: 'antigravity' }),
+    });
+    assert.equal(createRes.status, 201);
+    const { session } = (await createRes.json()) as {
+      session: { id: string; learningDepth: string; depthConfirmed: boolean };
+    };
+    assert.equal(session.learningDepth, 'deep');
+    assert.equal(session.depthConfirmed, false);
+
+    // Turn 1: concept entry triggers Stage 0 intro context
+    const turn1 = await app.request(`http://127.0.0.1:3737/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        content: '我想学习一个聚焦概念：TLS 证书链',
+        isConceptEntry: true,
+        locale: 'zh',
+      }),
+    });
+    assert.equal(turn1.status, 202);
+    // Wait briefly for stub turn to settle
+    await new Promise((r) => setTimeout(r, 30));
+
+    assert.equal(capturedPrompts.length, 1);
+    assert.ok(capturedPrompts[0].includes('stage=awaiting_concept_intro'));
+    assert.ok(capturedPrompts[0].includes('concept_entry=true'));
+    assert.ok(capturedPrompts[0].includes('default_depth=deep'));
+    assert.ok(capturedPrompts[0].includes('8年后端经验'));
+    assert.ok(capturedPrompts[0].includes('直接切入机制和边界反例'));
+
+    // Turn 2: direct reply without clicking depth card automatically confirms depth & enters qa_turn=1
+    const turn2 = await app.request(`http://127.0.0.1:3737/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ content: '按默认深度开始吧', locale: 'zh' }),
+    });
+    assert.equal(turn2.status, 202);
+    await new Promise((r) => setTimeout(r, 30));
+
+    assert.equal(capturedPrompts.length, 2);
+    assert.ok(capturedPrompts[1].includes('stage=socratic_qa'));
+    assert.ok(capturedPrompts[1].includes('depth=deep'));
+    assert.ok(capturedPrompts[1].includes('qa_turn=1 / target 8-12'));
+
+    const reloadedSession = store1.getSession(session.id);
+    assert.equal(reloadedSession?.depthConfirmed, true);
+
+    await orchestrator.dispose();
+    store1.close();
+
+    // Reopen SQLite file to verify profile persistence
+    const store2 = new LearningStore(dbPath);
+    const restoredProfile = store2.getUserProfile();
+    assert.equal(restoredProfile.learnerRole, 'engineer');
+    assert.equal(restoredProfile.tutorStyle, 'concise');
+    assert.equal(restoredProfile.defaultDepth, 'deep');
+    assert.equal(restoredProfile.learnerBackground, '8年后端经验，熟悉 Go/Linux');
+    store2.close();
+  });
+
+  it('refreshes atomic starter topics via isolated AI subprocess (/api/topics/refresh) and handles invalid JSON safely', async () => {
+    const store = new LearningStore(':memory:');
+    store.saveUserProfile({
+      learnerRole: 'elementary',
+      learnerBackground: '喜欢玩积木和科普',
+      tutorStyle: 'vivid',
+      defaultDepth: 'shallow',
+    });
+    store.createSession({ title: 'TCP 三次握手', topic: 'TCP 三次握手', agentId: 'antigravity' });
+
+    const auth = new AuthManager({
+      token: 'super-secret-test-token-123456',
+      tokenSource: 'env',
+      requireAuthLocal: false,
+    });
+
+    let seenPrompt = '';
+    let returnBadJson = false;
+    let helperDisposed = false;
+
+    const topicFactory = (): AgentAdapter => ({
+      id: 'antigravity',
+      async describe() {
+        return {
+          id: 'antigravity',
+          name: 'Topic Helper',
+          protocol: 'acp',
+          command: 'stub',
+          installed: true,
+          verifiedOnHost: true,
+          status: 'connected',
+          models: [],
+          effortOptions: [],
+        };
+      },
+      async startSession() {
+        return { remoteSessionId: 'topic-ephemeral-1', models: [], resumed: false };
+      },
+      async sendTurn(opts) {
+        seenPrompt = opts.prompt;
+        if (returnBadJson) {
+          opts.emit({ type: 'text_delta', delta: 'not valid json at all' });
+        } else {
+          opts.emit({
+            type: 'text_delta',
+            delta:
+              '```json\n[{"id":"dns-cache","tag":"网络","title":"DNS 本地缓存机制","description":"理解为什么第二次打开网页更快","prompt":"我想学习一个聚焦概念：DNS 本地缓存机制。"},{"id":"dns-cache-dup","tag":"网络","title":"DNS 本地缓存机制","description":"duplicate should be deduped","prompt":"dup"}]\n```',
+          });
+        }
+        return { stopReason: 'end_turn' };
+      },
+      async cancelTurn() {},
+      async dispose() {
+        helperDisposed = true;
+      },
+    });
+
+    const orchestrator = new AgentOrchestrator(
+      store,
+      process.cwd(),
+      [createStubAdapter()],
+      topicFactory,
+    );
+    const app = createApp({
+      store,
+      auth,
+      orchestrator,
+      labDistros: new LabDistroManager(tempDir),
+    });
+
+    const okRes = await app.request('http://127.0.0.1:3737/api/topics/refresh', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        agentId: 'antigravity',
+        locale: 'zh',
+        excludeTitles: ['TLS 证书链'],
+        focusDomain: '网络协议',
+      }),
+    });
+    assert.equal(okRes.status, 200);
+    const okBody = (await okRes.json()) as { topics: Array<{ title: string; tag: string }> };
+    assert.equal(helperDisposed, true);
+    assert.equal(okBody.topics.length, 1);
+    assert.equal(okBody.topics[0].title, 'DNS 本地缓存机制');
+    assert.ok(seenPrompt.includes('小学生'));
+    assert.ok(seenPrompt.includes('网络协议'));
+    assert.ok(seenPrompt.includes('TLS 证书链'));
+    assert.ok(seenPrompt.includes('TCP 三次握手'));
+
+    returnBadJson = true;
+    const badRes = await app.request('http://127.0.0.1:3737/api/topics/refresh', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ agentId: 'antigravity', locale: 'zh' }),
+    });
+    assert.equal(badRes.status, 502);
+
+    await orchestrator.dispose();
+    store.close();
+  });
+
+  it('parses depth-picker and next-concepts blocks tolerantly and cleans exported Markdown notes', () => {
+    // Partial depth-picker auto-fills all 3 depth levels & handles trailing comma
+    const depthSpec = parseDepthPickerSpec(
+      '{"concept":"TLS 证书链","defaultDepth":"shallow","options":[{"id":"shallow","label":"快速入门",},]}',
+      'zh',
+      'medium',
+    );
+    assert.ok(depthSpec);
+    assert.equal(depthSpec.concept, 'TLS 证书链');
+    assert.equal(depthSpec.defaultDepth, 'shallow');
+    assert.equal(depthSpec.options.length, 3);
+    assert.equal(depthSpec.options[0].label, '快速入门');
+    assert.equal(depthSpec.options[1].id, 'medium');
+    assert.equal(depthSpec.options[2].id, 'deep');
+
+    // next-concepts deduplicates and fills defaults
+    const nextSpec = parseNextConceptsSpec(
+      '{"summary":"干得不错","concepts":[{"title":"TLS 1.3 握手","tag":"进阶","reason":"看完整握手"},{"title":"TLS 1.3 握手","tag":"重复"}]}',
+      'zh',
+    );
+    assert.ok(nextSpec);
+    assert.equal(nextSpec.concepts.length, 1);
+    assert.ok(nextSpec.concepts[0].prompt.includes('TLS 1.3 握手'));
+
+    // Markdown export hides raw depth-picker JSON and formats next-concepts cleanly
+    const exported = buildMarkdownExport(
+      {
+        id: 's-exp',
+        title: 'TLS 证书链',
+        topic: 'TLS 证书链',
+        agentId: 'antigravity',
+        modelId: 'm1',
+        reasoningEffort: null,
+        thinkingEnabled: true,
+        remoteSessionId: null,
+        tutorMode: 'socratic',
+        learningDepth: 'shallow',
+        depthConfirmed: true,
+        createdAt: 1,
+        updatedAt: 2,
+      },
+      [
+        {
+          id: 'm-1',
+          sessionId: 's-exp',
+          role: 'assistant',
+          content:
+            '这是破冰介绍。\n\n```depth-picker\n{"concept":"TLS"}\n```\n\n```next-concepts\n{"concepts":[{"title":"TLS 1.3 握手","tag":"进阶","reason":"串联实战"}]}\n```',
+          createdAt: 1,
+        },
+      ],
+      'zh',
+    );
+    assert.ok(!exported.includes('depth-picker'));
+    assert.ok(exported.includes('理解深度'));
+    assert.ok(exported.includes('简单了解'));
+    assert.ok(exported.includes('**TLS 1.3 握手** (进阶) — 串联实战'));
+  });
+
+  it('pinning: review fixes — Turn-1 depth guidance, retry after Turn-1 failure, empty depth validation, unique non-ASCII topic IDs, and glued-fence export', async () => {
+    const store = new LearningStore(':memory:');
+    const auth = new AuthManager({
+      token: 'super-secret-test-token-123456',
+      tokenSource: 'env',
+      requireAuthLocal: false,
+    });
+
+    const prompts: string[] = [];
+    let shouldFail = true;
+    const flakyAdapter: AgentAdapter = {
+      ...createStubAdapter(),
+      async sendTurn(opts) {
+        prompts.push(opts.prompt);
+        if (shouldFail) {
+          shouldFail = false;
+          throw new Error('transient network error');
+        }
+        opts.emit({ type: 'text_delta', delta: 'Recovered intro' });
+        return { stopReason: 'end_turn' };
+      },
+    };
+
+    const topicCollisionFactory = (): AgentAdapter => ({
+      ...createStubAdapter(),
+      async sendTurn(opts) {
+        opts.emit({
+          type: 'text_delta',
+          delta: JSON.stringify([
+            { id: '主题一', tag: '网络', title: '概念 A', description: 'desc A', prompt: 'pA' },
+            { id: '主题二', tag: '网络', title: '概念 B', description: 'desc B', prompt: 'pB' },
+            { id: 'same-id', tag: '安全', title: '概念 C', description: 'desc C', prompt: 'pC' },
+            { id: 'same-id', tag: '安全', title: '概念 D', description: 'desc D', prompt: 'pD' },
+          ]),
+        });
+        return { stopReason: 'end_turn' };
+      },
+    });
+
+    const orchestrator = new AgentOrchestrator(
+      store,
+      process.cwd(),
+      [flakyAdapter],
+      topicCollisionFactory,
+    );
+    const app = createApp({
+      store,
+      auth,
+      orchestrator,
+      labDistros: new LabDistroManager(tempDir),
+    });
+
+    const ses = store.createSession({ title: 'Test', agentId: 'antigravity', tutorMode: 'socratic' });
+
+    // 1. Empty string learningDepth must return 400
+    const badPatch = await app.request(`http://127.0.0.1:3737/api/sessions/${ses.id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ learningDepth: '' }),
+    });
+    assert.equal(badPatch.status, 400);
+
+    // 2. Failed Turn 1 must NOT lock depthConfirmed, and retry must still carry Stage 0 + depth guidance
+    await app.request(`http://127.0.0.1:3737/api/sessions/${ses.id}/messages`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ content: '帮我排查 nginx 502', locale: 'zh' }),
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(store.getSession(ses.id)?.depthConfirmed, false);
+    assert.ok(prompts[0].includes('stage=awaiting_concept_intro'));
+    assert.ok(prompts[0].includes('depth=medium ('));
+
+    // Retry after failed Turn 1
+    await app.request(`http://127.0.0.1:3737/api/sessions/${ses.id}/messages`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ content: '帮我排查 nginx 502', locale: 'zh' }),
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(store.getSession(ses.id)?.depthConfirmed, false);
+    assert.ok(prompts[1].includes('stage=awaiting_concept_intro'));
+
+    // 3. Non-ASCII and duplicate topic IDs must be sanitized and deduplicated
+    const topicsRes = await app.request('http://127.0.0.1:3737/api/topics/refresh', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ agentId: 'antigravity', locale: 'zh' }),
+    });
+    assert.equal(topicsRes.status, 200);
+    const { topics } = (await topicsRes.json()) as { topics: Array<{ id: string }> };
+    assert.equal(topics.length, 4);
+    const idSet = new Set(topics.map((t) => t.id));
+    assert.equal(idSet.size, 4);
+    for (const id of idSet) {
+      assert.ok(!/^-+$/.test(id), `Topic id should not be all dashes: ${id}`);
+    }
+
+    // 4. Glued single-line depth-picker and next-concepts must be cleaned in Markdown export
+    const gluedExport = buildMarkdownExport(
+      ses,
+      [
+        {
+          id: 'm-glued',
+          sessionId: ses.id,
+          role: 'assistant',
+          content:
+            '概览：```depth-picker {"concept":"TLS"}\n```总结：```next-concepts {"concepts":[{"title":"HTTP/3","tag":"进阶","reason":"QUIC"}]}\n```',
+          createdAt: 1,
+        },
+      ],
+      'zh',
+    );
+    assert.ok(!gluedExport.includes('depth-picker'));
+    assert.ok(!gluedExport.includes('next-concepts'));
+    assert.ok(gluedExport.includes('**HTTP/3** (进阶) — QUIC'));
+
+    await orchestrator.dispose();
+    store.close();
   });
 });

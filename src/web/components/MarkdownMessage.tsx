@@ -34,10 +34,12 @@ import sql from 'highlight.js/lib/languages/sql';
 import typescript from 'highlight.js/lib/languages/typescript';
 import xml from 'highlight.js/lib/languages/xml';
 import yaml from 'highlight.js/lib/languages/yaml';
-import { Check, Copy, GitBranch, Loader2, Play } from 'lucide-react';
-import type { Locale } from '../../shared/types.js';
+import { Check, Compass, Copy, Gauge, GitBranch, Loader2, Play } from 'lucide-react';
+import type { LearningDepth, Locale, NextConceptItem } from '../../shared/types.js';
 import { MESSAGES } from '../i18n.js';
 import { showToast } from './ToastHost.js';
+import { DepthPickerCard } from './DepthPickerCard.js';
+import { NextConceptsCard } from './NextConceptsCard.js';
 
 const LazyVisualDiagramCard = lazy(() => import('./visual/VisualDiagramCard.js'));
 import { BLUR_IN_CONFIG, SURFACE_UNITS } from '../streaming/config.js';
@@ -45,7 +47,11 @@ import {
   normalizeMarkdownFences,
   stabilizeStreamingMarkdown,
 } from '../streaming/markdownStabilizer.js';
-import { prefersReducedMotion, subscribeFrame } from '../streaming/rafHub.js';
+import {
+  prefersReducedMotion,
+  subscribeFrame,
+  usePrefersReducedMotion,
+} from '../streaming/rafHub.js';
 import { StreamText } from '../streaming/StreamText.js';
 import { PacedBuffer } from '../streaming/units.js';
 
@@ -93,6 +99,12 @@ interface MarkdownMessageProps {
   content: string;
   onRunInTerminal?: (command: string) => void;
   onAskTutorFromVisual?: (prompt: string) => void;
+  onSelectDepth?: (depth: LearningDepth) => void;
+  onStartConceptSession?: (concept: NextConceptItem) => void;
+  defaultDepth?: LearningDepth;
+  activeDepth?: LearningDepth;
+  depthInteractive?: boolean;
+  cardsDisabled?: boolean;
   streaming?: boolean;
   isDone?: boolean;
   replayKey?: number | string;
@@ -223,12 +235,52 @@ interface MarkdownRenderContextValue {
   locale: Locale;
   onRunInTerminal?: (command: string) => void;
   onAskTutorFromVisual?: (prompt: string) => void;
+  onSelectDepth?: (depth: LearningDepth) => void;
+  onStartConceptSession?: (concept: NextConceptItem) => void;
+  defaultDepth: LearningDepth;
+  activeDepth?: LearningDepth;
+  depthInteractive: boolean;
+  cardsDisabled: boolean;
   streaming: boolean;
   isDone: boolean;
   birthMap: Map<number, number>;
   codeBirthMap: Map<number, number>;
   replayKey: number | string;
   cursor: { offset: number; codeBlocks: number };
+}
+
+function CardLoadingSkeleton({
+  kind,
+  locale,
+}: {
+  kind: 'depth-picker' | 'next-concepts';
+  locale: Locale;
+}) {
+  const t = MESSAGES[locale];
+  const reducedMotion = usePrefersReducedMotion();
+  const isDepth = kind === 'depth-picker';
+  return (
+    <div className="my-3 overflow-hidden rounded-xl bg-[var(--bg-surface)] px-4 py-3">
+      <div className="flex items-center gap-2 text-xs text-[var(--ink-primary)]">
+        <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent-ink)]">
+          {isDepth ? <Gauge className="h-3.5 w-3.5" /> : <Compass className="h-3.5 w-3.5" />}
+        </span>
+        <span className="font-medium">
+          {isDepth ? t.depthPickerLoading : t.nextConceptsLoading}
+        </span>
+        <Loader2
+          className={`ml-auto h-3.5 w-3.5 text-[var(--accent-ink)] ${
+            reducedMotion ? '' : 'animate-spin'
+          }`}
+        />
+      </div>
+      <div className={`mt-2.5 grid gap-2 opacity-55 ${isDepth ? 'grid-cols-3' : 'grid-cols-2'}`}>
+        <div className="h-12 rounded-lg bg-[var(--bg-surface-hover)]" />
+        <div className="h-12 rounded-lg bg-[var(--bg-surface-hover)]/80" />
+        {isDepth && <div className="h-12 rounded-lg bg-[var(--bg-surface-hover)]" />}
+      </div>
+    </div>
+  );
 }
 
 function VisualLoadingSkeleton({
@@ -370,6 +422,35 @@ function MdCode({ className, children, ...props }: ComponentPropsWithoutRef<'cod
       </Suspense>
     );
   }
+  if (lang === 'depth-picker-loading') {
+    return <CardLoadingSkeleton kind="depth-picker" locale={locale} />;
+  }
+  if (lang === 'depth-picker') {
+    return (
+      <DepthPickerCard
+        raw={rawCode}
+        locale={locale}
+        defaultDepth={ctx?.defaultDepth ?? 'medium'}
+        activeDepth={ctx?.activeDepth}
+        interactive={Boolean(ctx?.depthInteractive && !ctx?.streaming)}
+        disabled={Boolean(ctx?.cardsDisabled)}
+        onSelectDepth={ctx?.onSelectDepth}
+      />
+    );
+  }
+  if (lang === 'next-concepts-loading') {
+    return <CardLoadingSkeleton kind="next-concepts" locale={locale} />;
+  }
+  if (lang === 'next-concepts') {
+    return (
+      <NextConceptsCard
+        raw={rawCode}
+        locale={locale}
+        disabled={Boolean(ctx?.cardsDisabled || ctx?.streaming)}
+        onStartConcept={ctx?.onStartConceptSession}
+      />
+    );
+  }
 
   const codeIdx = ctx ? ctx.cursor.codeBlocks++ : 0;
   return (
@@ -406,11 +487,23 @@ function SettledMarkdown({
   content,
   onRunInTerminal,
   onAskTutorFromVisual,
+  onSelectDepth,
+  onStartConceptSession,
+  defaultDepth = 'medium',
+  activeDepth,
+  depthInteractive = false,
+  cardsDisabled = false,
 }: {
   locale: Locale;
   content: string;
   onRunInTerminal?: (command: string) => void;
   onAskTutorFromVisual?: (prompt: string) => void;
+  onSelectDepth?: (depth: LearningDepth) => void;
+  onStartConceptSession?: (concept: NextConceptItem) => void;
+  defaultDepth?: LearningDepth;
+  activeDepth?: LearningDepth;
+  depthInteractive?: boolean;
+  cardsDisabled?: boolean;
 }) {
   const birthMapRef = useRef<Map<number, number>>(new Map());
   const codeBirthMapRef = useRef<Map<number, number>>(new Map());
@@ -418,6 +511,12 @@ function SettledMarkdown({
     locale,
     onRunInTerminal,
     onAskTutorFromVisual,
+    onSelectDepth,
+    onStartConceptSession,
+    defaultDepth,
+    activeDepth,
+    depthInteractive,
+    cardsDisabled,
     streaming: false,
     isDone: true,
     birthMap: birthMapRef.current,
@@ -449,6 +548,12 @@ function StreamingMarkdown({
   isDone,
   onRunInTerminal,
   onAskTutorFromVisual,
+  onSelectDepth,
+  onStartConceptSession,
+  defaultDepth = 'medium',
+  activeDepth,
+  depthInteractive = false,
+  cardsDisabled = false,
   replayKey = 0,
   onSettled,
 }: {
@@ -457,6 +562,12 @@ function StreamingMarkdown({
   isDone: boolean;
   onRunInTerminal?: (command: string) => void;
   onAskTutorFromVisual?: (prompt: string) => void;
+  onSelectDepth?: (depth: LearningDepth) => void;
+  onStartConceptSession?: (concept: NextConceptItem) => void;
+  defaultDepth?: LearningDepth;
+  activeDepth?: LearningDepth;
+  depthInteractive?: boolean;
+  cardsDisabled?: boolean;
   replayKey?: number | string;
   onSettled?: () => void;
 }) {
@@ -531,6 +642,12 @@ function StreamingMarkdown({
     locale,
     onRunInTerminal,
     onAskTutorFromVisual,
+    onSelectDepth,
+    onStartConceptSession,
+    defaultDepth,
+    activeDepth,
+    depthInteractive,
+    cardsDisabled,
     streaming: true,
     isDone: visibleState.bufferDone,
     birthMap: birthMapRef.current,
@@ -559,6 +676,12 @@ export function MarkdownMessage({
   content,
   onRunInTerminal,
   onAskTutorFromVisual,
+  onSelectDepth,
+  onStartConceptSession,
+  defaultDepth = 'medium',
+  activeDepth,
+  depthInteractive = false,
+  cardsDisabled = false,
   streaming = false,
   isDone = true,
   replayKey = 0,
@@ -571,6 +694,12 @@ export function MarkdownMessage({
         content={content}
         onRunInTerminal={onRunInTerminal}
         onAskTutorFromVisual={onAskTutorFromVisual}
+        onSelectDepth={onSelectDepth}
+        onStartConceptSession={onStartConceptSession}
+        defaultDepth={defaultDepth}
+        activeDepth={activeDepth}
+        depthInteractive={depthInteractive}
+        cardsDisabled={cardsDisabled}
       />
     );
   }
@@ -582,6 +711,12 @@ export function MarkdownMessage({
       isDone={isDone}
       onRunInTerminal={onRunInTerminal}
       onAskTutorFromVisual={onAskTutorFromVisual}
+      onSelectDepth={onSelectDepth}
+      onStartConceptSession={onStartConceptSession}
+      defaultDepth={defaultDepth}
+      activeDepth={activeDepth}
+      depthInteractive={depthInteractive}
+      cardsDisabled={cardsDisabled}
       replayKey={replayKey}
       onSettled={onSettled}
     />

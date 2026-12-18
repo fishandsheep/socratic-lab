@@ -10,13 +10,17 @@ import type {
   Locale,
   MessageRecord,
   StreamEvent,
+  SuggestedTopicItem,
   ToolCallRecord,
+  TutorMode,
   UsageInfo,
 } from '../../shared/types.js';
 import {
   formatTurnPrompt,
+  LEARNER_ROLE_PRESETS,
   parseLabSetupPlan,
   parseSkillMapFromMarkdown,
+  parseTolerantJson,
   stripLabSetupBlocks,
 } from '../../shared/socratic.js';
 import type { LearningStore } from '../db.js';
@@ -46,7 +50,7 @@ export class AgentOrchestrator {
   private readonly subscribers = new Map<string, Set<StreamSubscriber>>();
   private readonly pendingApprovals = new Map<string, PendingApprovalEntry>();
   private readonly activeTurns = new Map<string, LiveTurnState>();
-  private readonly primedRemoteSessions = new Set<string>();
+  private readonly primedRemoteModes = new Map<string, TutorMode>();
   private readonly store: LearningStore;
   private readonly workspaceCwd: string;
 
@@ -250,6 +254,159 @@ export class AgentOrchestrator {
     };
   }
 
+  /**
+   * Generates a fresh batch of focused single-concept starter topics using an
+   * isolated short-lived agent subprocess (never touches main chat sessions).
+   */
+  async suggestStarterTopics(input: {
+    agentId: AgentId;
+    modelId?: string | null;
+    locale: Locale;
+    excludeTitles?: string[];
+    focusDomain?: string | null;
+  }): Promise<SuggestedTopicItem[]> {
+    const isZh = input.locale === 'zh';
+    const helper = this.createEphemeralAdapter(input.agentId);
+    try {
+      const desc = await helper.describe();
+      if (!desc.installed) {
+        throw new Error(
+          isZh
+            ? `当前 Agent (${desc.name}) 未在本机安装，无法刷新主题。`
+            : `Agent (${desc.name}) is not installed locally, so topics could not be refreshed.`,
+        );
+      }
+
+      const started = await helper.startSession({
+        cwd: this.workspaceCwd,
+        modelId: input.modelId ?? null,
+        reasoningEffort: null,
+      });
+
+      const profile = this.store.getUserProfile();
+      const roleMeta = LEARNER_ROLE_PRESETS.find((r) => r.id === profile.learnerRole);
+      const recentTopics = this.store
+        .listSessions()
+        .slice(0, 15)
+        .map((s) => (s.topic || s.title).trim())
+        .filter(Boolean);
+      const excludeList = Array.from(
+        new Set([...(input.excludeTitles ?? []).map((t) => t.trim()).filter(Boolean), ...recentTopics]),
+      ).slice(0, 28);
+      const focusDomain = input.focusDomain?.trim().slice(0, 80) || '';
+
+      const prompt = [
+        'You are a curriculum curator for Socratic Lab (a Socratic technical learning workbench with an in-browser Alpine Linux terminal).',
+        isZh
+          ? '请生成 8 个「聚焦单个概念点」的全新学习主题，全部字段使用清晰自然的简体中文。'
+          : 'Generate 8 fresh, focused single-concept learning topics in clear, concise English.',
+        'Strict granularity rules:',
+        '- Each topic MUST be ONE atomic, tightly scoped concept learnable in 10–15 minutes (e.g., "TCP 三次握手为什么是三次" or "TLS 证书链与 CA 信任", NOT a huge chapter like "计算机网络全套" or "HTTPS、TLS与密码学").',
+        '- Keep diversity across sub-areas unless a specific focus domain is requested.',
+        focusDomain
+          ? `- REQUIRED focus domain / keyword: "${focusDomain}" — all 8 concepts should revolve around this area while remaining atomic and distinct.`
+          : '- Cover varied computer science, systems, programming, networking, database, security, or AI engineering concepts.',
+        `- Tailor difficulty and framing to the learner profile: ${roleMeta ? `${roleMeta.label[input.locale]} (${roleMeta.promptDirective})` : profile.learnerRole}${profile.learnerBackground ? `; learner background: ${profile.learnerBackground}` : ''}.`,
+        excludeList.length > 0
+          ? `- Do NOT repeat or closely duplicate any of these already-shown or learned topics: ${excludeList.join(' | ')}`
+          : '',
+        '- Output ONLY a valid JSON array of 8 objects with this exact schema (no markdown commentary outside JSON):',
+        '[{"id":"slug-id","tag":"简短分类","title":"聚焦概念标题","description":"一句话说明聚焦点与收获（<=36字）","prompt":"我想学习一个聚焦概念：..."}]',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      let rawOutput = '';
+      await helper.sendTurn({
+        remoteSessionId: started.remoteSessionId,
+        prompt,
+        modelId: input.modelId ?? null,
+        reasoningEffort: null,
+        emit: (ev) => {
+          if (ev.type === 'text_delta') rawOutput += ev.delta;
+        },
+        requestApproval: async () => '__cancelled__',
+      });
+
+      const parsed = this.parseSuggestedTopics(rawOutput, input.locale);
+      if (parsed.length === 0) {
+        throw new Error(
+          isZh
+            ? 'AI 返回的主题格式无效，已保留当前主题列表。'
+            : 'AI returned an invalid topic format; kept current topics.',
+        );
+      }
+      return parsed;
+    } finally {
+      await helper.dispose().catch(() => {});
+    }
+  }
+
+  private parseSuggestedTopics(raw: string, locale: Locale): SuggestedTopicItem[] {
+    const parsed = parseTolerantJson(raw);
+
+    const list = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === 'object' && Array.isArray((parsed as { topics?: unknown }).topics)
+        ? ((parsed as { topics: unknown[] }).topics)
+        : null;
+    if (!list) return [];
+
+    const seenTitles = new Set<string>();
+    const seenIds = new Set<string>();
+    const out: SuggestedTopicItem[] = [];
+
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i];
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const title = typeof rec.title === 'string' ? rec.title.trim().slice(0, 72) : '';
+      if (!title) continue;
+      const key = title.toLowerCase();
+      if (seenTitles.has(key)) continue;
+      seenTitles.add(key);
+
+      const rawId =
+        typeof rec.id === 'string'
+          ? rec.id
+              .trim()
+              .replace(/[^a-zA-Z0-9_-]/g, '-')
+              .replace(/-{2,}/g, '-')
+              .replace(/^-+|-+$/g, '')
+              .slice(0, 40)
+          : '';
+      const baseId = rawId || `ai-topic-${Date.now().toString(36)}-${i}`;
+      let id = baseId;
+      let suffix = 2;
+      while (seenIds.has(id)) {
+        id = `${baseId.slice(0, 34)}-${suffix++}`;
+      }
+      seenIds.add(id);
+
+      const tag =
+        typeof rec.tag === 'string' && rec.tag.trim()
+          ? rec.tag.trim().slice(0, 24)
+          : locale === 'zh'
+            ? '概念点'
+            : 'Concept';
+      const description =
+        typeof rec.description === 'string' && rec.description.trim()
+          ? rec.description.trim().slice(0, 140)
+          : '';
+      const prompt =
+        typeof rec.prompt === 'string' && rec.prompt.trim()
+          ? rec.prompt.trim().slice(0, 280)
+          : locale === 'zh'
+            ? `我想学习一个聚焦概念：${title}。`
+            : `I want to learn one focused concept: ${title}.`;
+
+      out.push({ id, tag, title, description, prompt });
+      if (out.length >= 8) break;
+    }
+
+    return out;
+  }
+
   getAdapter(id: AgentId): AgentAdapter {
     const adapter = this.adapters.get(id);
     if (!adapter) {
@@ -400,6 +557,7 @@ export class AgentOrchestrator {
     terminalContext?: string | null;
     labEnv?: LabEnvironmentState | null;
     locale?: Locale;
+    isConceptEntry?: boolean;
   }): Promise<{ userMessage: MessageRecord; assistantMessageId: string }> {
     const session = this.store.getSession(input.sessionId);
     if (!session) {
@@ -410,6 +568,7 @@ export class AgentOrchestrator {
     }
 
     const priorMessages = this.store.listMessages(session.id);
+    const hasPriorAssistantReply = priorMessages.some((m) => m.role === 'assistant');
 
     // Auto-title session from the first user prompt if still default
     if (
@@ -421,6 +580,9 @@ export class AgentOrchestrator {
         title: compactTitle || session.title,
         topic: session.topic || compactTitle,
       });
+    } else if (hasPriorAssistantReply && !session.depthConfirmed) {
+      // Learner replied after an assistant turn (either via depth card or directly) -> lock in depth
+      this.store.updateSession(session.id, { depthConfirmed: true });
     }
 
     const userMessage = this.store.addMessage({
@@ -447,6 +609,7 @@ export class AgentOrchestrator {
       terminalContext: input.terminalContext ?? null,
       labEnv: input.labEnv ?? null,
       locale: input.locale ?? 'zh',
+      isConceptEntry: Boolean(input.isConceptEntry),
       priorMessages,
       assistantMessageId,
     });
@@ -460,6 +623,7 @@ export class AgentOrchestrator {
     terminalContext: string | null;
     labEnv: LabEnvironmentState | null;
     locale: Locale;
+    isConceptEntry: boolean;
     priorMessages: MessageRecord[];
     assistantMessageId: string;
   }): Promise<void> {
@@ -518,7 +682,8 @@ export class AgentOrchestrator {
       liveState.statusDetail = null;
 
       const remoteKey = `${session.agentId}:${started.remoteSessionId}`;
-      const isFreshRemoteSession = !started.resumed || !this.primedRemoteSessions.has(remoteKey);
+      const primedMode = this.primedRemoteModes.get(remoteKey);
+      const includeSystemPreamble = !started.resumed || primedMode !== session.tutorMode;
       const historyTranscript =
         !started.resumed && params.priorMessages.length > 0
           ? params.priorMessages.slice(-12).map((m) => ({
@@ -527,6 +692,18 @@ export class AgentOrchestrator {
             }))
           : undefined;
 
+      const profile = this.store.getUserProfile();
+      const priorAssistantCount = params.priorMessages.filter((m) => m.role === 'assistant').length;
+      const isFirstTurn = priorAssistantCount === 0;
+      const hadDepthPicker = params.priorMessages.some(
+        (m) => m.role === 'assistant' && /```depth-picker\b/i.test(m.content),
+      );
+      const qaTurn = isFirstTurn
+        ? 0
+        : hadDepthPicker
+          ? priorAssistantCount
+          : priorAssistantCount + 1;
+
       const promptText = formatTurnPrompt({
         userText: params.userText,
         terminalContext: params.terminalContext,
@@ -534,11 +711,18 @@ export class AgentOrchestrator {
         tutorMode: session.tutorMode,
         locale: params.locale,
         thinkingEnabled: session.thinkingEnabled,
-        includeSystemPreamble: isFreshRemoteSession,
+        includeSystemPreamble,
         historyTranscript,
+        profile,
+        learningDepth: session.learningDepth,
+        depthConfirmed: session.depthConfirmed,
+        qaTurn,
+        isFirstTurn,
+        isConceptEntry: params.isConceptEntry,
+        sessionTopic: session.topic || session.title,
       });
 
-      this.primedRemoteSessions.add(remoteKey);
+      this.primedRemoteModes.set(remoteKey, session.tutorMode);
 
       const turnResult = await adapter.sendTurn({
         remoteSessionId: started.remoteSessionId,

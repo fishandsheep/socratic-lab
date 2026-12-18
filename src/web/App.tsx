@@ -6,6 +6,7 @@ import {
   Moon,
   Sun,
   TerminalSquare,
+  UserCog,
 } from 'lucide-react';
 import type {
   ActiveTurnSnapshot,
@@ -20,12 +21,24 @@ import type {
   LabRepairResponse,
   LabSetupPlan,
   LabSetupResult,
+  LearningDepth,
   Locale,
   MessageRecord,
+  NextConceptItem,
   SessionRecord,
   StreamEvent,
+  SuggestedTopicItem,
   TutorMode,
+  UserProfile,
+  UserProfileInput,
 } from '../shared/types.js';
+import {
+  buildConceptFollowUpPrompt,
+  buildDepthSelectionUserMessage,
+  createDefaultUserProfile,
+  LEARNING_DEPTH_META,
+  mapStarterTopicsToItems,
+} from '../shared/socratic.js';
 import { api, subscribeSessionEvents } from './api.js';
 import { getInitialLocale, MESSAGES, saveLocale } from './i18n.js';
 import { applyTheme, getInitialTheme, type ThemeMode } from './theme.js';
@@ -39,16 +52,39 @@ import {
 } from './components/TutorPane.js';
 import { TerminalLab, type TerminalLabHandle } from './components/TerminalLab.js';
 import { LabRepairModal } from './components/LabRepairModal.js';
+import { ProfileModal } from './components/ProfileModal.js';
 import { SegmentedControl } from './components/SegmentedControl.js';
 import { showToast, ToastHost } from './components/ToastHost.js';
 
 const LAB_WIDTH_STORAGE_KEY = 'socratic-lab-terminal-width';
 const SIDEBAR_OPEN_STORAGE_KEY = 'socratic-lab-sidebar-open';
+const AI_TOPICS_STORAGE_KEY = 'socratic-lab-ai-topics';
 const DEFAULT_LAB_WIDTH = 520;
 const MIN_LAB_WIDTH = 340;
 const MAX_LAB_WIDTH = 860;
 const SIDEBAR_WIDTH_PX = 256;
 const MIN_TUTOR_WIDTH_PX = 360;
+
+function loadCachedAiTopics(): Partial<Record<Locale, SuggestedTopicItem[]>> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(AI_TOPICS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Partial<Record<Locale, SuggestedTopicItem[]>>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveCachedAiTopics(map: Partial<Record<Locale, SuggestedTopicItem[]>>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(AI_TOPICS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage quota issues
+  }
+}
 
 function clampLabWidth(
   candidate: number,
@@ -120,6 +156,20 @@ export function App() {
   const [pendingEffort, setPendingEffort] = useState<string | null>(null);
   const [pendingThinkingEnabled, setPendingThinkingEnabled] = useState<boolean>(true);
   const [pendingTutorMode, setPendingTutorMode] = useState<TutorMode>('socratic');
+  const [pendingLearningDepth, setPendingLearningDepth] = useState<LearningDepth>('medium');
+
+  // Global learner profile & AI tutor persona + dynamic AI starter topics
+  const [userProfile, setUserProfile] = useState<UserProfile>(createDefaultUserProfile);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [confirmingDepth, setConfirmingDepth] = useState(false);
+  const confirmingDepthRef = useRef(false);
+  const [aiTopicsByLocale, setAiTopicsByLocale] = useState<
+    Partial<Record<Locale, SuggestedTopicItem[]>>
+  >(loadCachedAiTopics);
+  const [refreshingTopics, setRefreshingTopics] = useState(false);
+  const [topicFocusDomain, setTopicFocusDomain] = useState('');
 
   const [draftInput, setDraftInput] = useState('');
   const [attachedTerminalOutput, setAttachedTerminalOutput] = useState<string | null>(null);
@@ -176,6 +226,8 @@ export function App() {
     ? activeSession.thinkingEnabled
     : pendingThinkingEnabled;
   const effectiveTutorMode: TutorMode = activeSession?.tutorMode ?? pendingTutorMode;
+  const effectiveLearningDepth: LearningDepth =
+    activeSession?.learningDepth ?? pendingLearningDepth;
 
   const handleToggleLocale = useCallback(() => {
     setLocale((prev) => {
@@ -303,12 +355,15 @@ export function App() {
       setAuthStatus(auth);
       if (!auth.authenticated) return;
 
-      const [{ agents: agentList }, { sessions: sessionList }] = await Promise.all([
+      const [{ agents: agentList }, { sessions: sessionList }, { profile }] = await Promise.all([
         api.listAgents(),
         api.listSessions(),
+        api.getProfile().catch(() => ({ profile: createDefaultUserProfile() })),
       ]);
       setAgents(agentList);
       setSessions(sessionList);
+      setUserProfile(profile);
+      setPendingLearningDepth(profile.defaultDepth);
 
       const preferredAgent =
         agentList.find((a) => a.installed)?.id ?? 'antigravity';
@@ -622,6 +677,7 @@ export function App() {
       setPendingThinkingEnabled(activeSession.thinkingEnabled);
       setPendingTutorMode(activeSession.tutorMode);
     }
+    setPendingLearningDepth(userProfile.defaultDepth);
     setActiveSessionId(null);
     setMessages([]);
     setStreaming(null);
@@ -705,36 +761,67 @@ export function App() {
   }
 
   const sendMessageInternal = useCallback(
-    async (rawText: string, explicitTerminalContext?: string | null) => {
+    async (
+      rawText: string,
+      explicitTerminalContext?: string | null,
+      options?: {
+        title?: string;
+        topic?: string;
+        isConceptEntry?: boolean;
+        forceNewSession?: boolean;
+        targetSessionId?: string | null;
+        learningDepth?: LearningDepth;
+        skipTerminalContext?: boolean;
+        preserveDraftOnError?: boolean;
+      },
+    ) => {
       const text = rawText.trim();
       if (!text) return;
 
-      let sid = activeSessionIdRef.current;
+      let sid = options?.forceNewSession
+        ? null
+        : options?.targetSessionId !== undefined
+          ? options.targetSessionId
+          : activeSessionIdRef.current;
 
-      let termContext = explicitTerminalContext ?? attachedTerminalOutput;
-      if (!termContext && autoAttachTerminal && terminalRef.current) {
-        const recent = terminalRef.current.getRecentOutput();
-        if (recent) termContext = recent;
+      let termContext: string | null = null;
+      if (!options?.skipTerminalContext) {
+        termContext = explicitTerminalContext ?? attachedTerminalOutput;
+        if (!termContext && autoAttachTerminal && terminalRef.current) {
+          const recent = terminalRef.current.getRecentOutput();
+          if (recent) termContext = recent;
+        }
       }
 
       const currentLabEnv = terminalRef.current?.getEnvironment() ?? labEnv;
 
-      setDraftInput('');
-      setAttachedTerminalOutput(null);
-      setLastRunCommand(null);
+      if (!options?.preserveDraftOnError) {
+        setDraftInput('');
+      }
+      if (!options?.skipTerminalContext) {
+        setAttachedTerminalOutput(null);
+        setLastRunCommand(null);
+      }
       setErrorBanner(null);
 
       try {
         if (!sid) {
           const { session: created } = await api.createSession({
+            title: options?.title,
+            topic: options?.topic,
             agentId: effectiveAgentId,
             modelId: effectiveModelId,
             reasoningEffort: effectiveReasoningEffort,
             thinkingEnabled: effectiveThinkingEnabled,
             tutorMode: effectiveTutorMode,
+            learningDepth: options?.learningDepth ?? effectiveLearningDepth,
+            depthConfirmed: false,
           });
           sid = created.id;
           activeSessionIdRef.current = created.id;
+          setMessages([]);
+          setStreaming(null);
+          setPendingApprovals([]);
           setSessions((prev) => [created, ...prev]);
           setActiveSessionId(created.id);
         }
@@ -743,19 +830,24 @@ export function App() {
           terminalContext: termContext,
           labEnv: currentLabEnv,
           locale: localeRef.current,
+          isConceptEntry: options?.isConceptEntry,
         });
-        setMessages((prev) =>
-          prev.some((m) => m.id === res.userMessage.id)
-            ? prev
-            : [...prev, res.userMessage],
-        );
+        if (activeSessionIdRef.current === sid) {
+          setMessages((prev) =>
+            prev.some((m) => m.id === res.userMessage.id)
+              ? prev
+              : [...prev, res.userMessage],
+          );
+        }
         if (res.session) {
           setSessions((prev) =>
             prev.map((s) => (s.id === res.session.id ? res.session : s)),
           );
         }
       } catch (err) {
-        setDraftInput(text);
+        if (!options?.preserveDraftOnError) {
+          setDraftInput(text);
+        }
         setErrorBanner(err instanceof Error ? err.message : 'Failed to send message');
       }
     },
@@ -763,6 +855,7 @@ export function App() {
       attachedTerminalOutput,
       autoAttachTerminal,
       effectiveAgentId,
+      effectiveLearningDepth,
       effectiveModelId,
       effectiveReasoningEffort,
       effectiveThinkingEnabled,
@@ -771,8 +864,143 @@ export function App() {
     ],
   );
 
-  function handlePickStarterTopic(prompt: string) {
-    void sendMessageInternal(prompt, null);
+  function handlePickStarterTopic(topic: { title: string; prompt: string }) {
+    void sendMessageInternal(topic.prompt, null, {
+      title: topic.title,
+      topic: topic.title,
+      isConceptEntry: true,
+      skipTerminalContext: true,
+      preserveDraftOnError: true,
+    });
+  }
+
+  async function handleSaveProfile(patch: UserProfileInput) {
+    setSavingProfile(true);
+    setProfileError(null);
+    try {
+      const { profile } = await api.updateProfile(patch);
+      setUserProfile(profile);
+      if (!activeSessionIdRef.current) {
+        setPendingLearningDepth(profile.defaultDepth);
+      }
+      setProfileModalOpen(false);
+      showToast(MESSAGES[localeRef.current].profileSavedToast, 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to save profile';
+      setProfileError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setSavingProfile(false);
+    }
+  }
+
+  async function handleChangeLearningDepth(depth: LearningDepth) {
+    if (!activeSessionId) {
+      setPendingLearningDepth(depth);
+      return;
+    }
+    try {
+      const { session } = await api.updateSession(activeSessionId, {
+        learningDepth: depth,
+      });
+      setSessions((prev) => prev.map((s) => (s.id === session.id ? session : s)));
+      showToast(
+        MESSAGES[localeRef.current].depthChangedToast(
+          LEARNING_DEPTH_META[depth].label[localeRef.current],
+        ),
+        'success',
+      );
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to update learning depth');
+    }
+  }
+
+  async function handleSelectDepth(depth: LearningDepth) {
+    const sid = activeSessionIdRef.current;
+    if (!sid || confirmingDepthRef.current) return;
+    confirmingDepthRef.current = true;
+    setConfirmingDepth(true);
+    try {
+      const { session } = await api.updateSession(sid, {
+        learningDepth: depth,
+        depthConfirmed: true,
+      });
+      setSessions((prev) => prev.map((s) => (s.id === session.id ? session : s)));
+      await sendMessageInternal(
+        buildDepthSelectionUserMessage(depth, localeRef.current),
+        null,
+        {
+          targetSessionId: sid,
+          skipTerminalContext: true,
+          preserveDraftOnError: true,
+        },
+      );
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to confirm depth');
+    } finally {
+      confirmingDepthRef.current = false;
+      setConfirmingDepth(false);
+    }
+  }
+
+  function handleStartConceptSession(concept: NextConceptItem) {
+    const prevTopic = activeSession?.topic || activeSession?.title || null;
+    const prompt = buildConceptFollowUpPrompt(concept, prevTopic, localeRef.current);
+    setMobileTab('tutor');
+    void sendMessageInternal(prompt, null, {
+      title: concept.title,
+      topic: concept.title,
+      isConceptEntry: true,
+      forceNewSession: true,
+      learningDepth: userProfile.defaultDepth,
+      skipTerminalContext: true,
+      preserveDraftOnError: true,
+    });
+  }
+
+  async function handleRefreshTopics() {
+    if (refreshingTopics) return;
+    const currentLocale = localeRef.current;
+    const currentList =
+      aiTopicsByLocale[currentLocale] ?? mapStarterTopicsToItems(currentLocale);
+
+    setRefreshingTopics(true);
+    try {
+      const { topics } = await api.refreshStarterTopics({
+        agentId: effectiveAgentId,
+        modelId: effectiveModelId,
+        locale: currentLocale,
+        excludeTitles: currentList.map((item) => item.title),
+        focusDomain: topicFocusDomain.trim() || null,
+      });
+      if (topics.length > 0) {
+        setAiTopicsByLocale((prev) => {
+          const next = { ...prev, [currentLocale]: topics };
+          saveCachedAiTopics(next);
+          return next;
+        });
+        showToast(MESSAGES[currentLocale].topicsRefreshedToast, 'success');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      showToast(
+        msg || MESSAGES[currentLocale].topicsRefreshFailedToast,
+        'error',
+      );
+    } finally {
+      setRefreshingTopics(false);
+    }
+  }
+
+  function handleResetTopics() {
+    const currentLocale = localeRef.current;
+    setAiTopicsByLocale((prev) => {
+      const next = { ...prev };
+      delete next[currentLocale];
+      saveCachedAiTopics(next);
+      return next;
+    });
+    setTopicFocusDomain('');
   }
 
   async function handleCancelTurn() {
@@ -960,6 +1188,18 @@ export function App() {
         <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
+            onClick={() => {
+              setProfileError(null);
+              setProfileModalOpen(true);
+            }}
+            aria-label={t.profileBtnLabel}
+            title={t.profileBtnTitle}
+            className="ui-press inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--accent-ink)] hover:bg-[var(--bg-surface)]"
+          >
+            <UserCog className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
             onClick={handleToggleTheme}
             aria-label={theme === 'dark' ? t.switchToLightTheme : t.switchToDarkTheme}
             className="ui-press inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)]"
@@ -1061,6 +1301,11 @@ export function App() {
             activeReasoningEffort={effectiveReasoningEffort}
             activeThinkingEnabled={effectiveThinkingEnabled}
             activeTutorMode={effectiveTutorMode}
+            activeLearningDepth={effectiveLearningDepth}
+            confirmingDepth={confirmingDepth}
+            aiTopics={aiTopicsByLocale[locale] ?? null}
+            refreshingTopics={refreshingTopics}
+            topicFocusDomain={topicFocusDomain}
             messages={messages}
             streaming={streaming}
             pendingApprovals={pendingApprovals}
@@ -1107,6 +1352,16 @@ export function App() {
             onChangeTutorMode={(tutorMode) =>
               void handleUpdatePreferences({ tutorMode })
             }
+            onChangeLearningDepth={(depth) => void handleChangeLearningDepth(depth)}
+            onOpenProfileModal={() => {
+              setProfileError(null);
+              setProfileModalOpen(true);
+            }}
+            onTopicFocusDomainChange={setTopicFocusDomain}
+            onRefreshTopics={() => void handleRefreshTopics()}
+            onResetTopics={handleResetTopics}
+            onSelectDepth={(depth) => void handleSelectDepth(depth)}
+            onStartConceptSession={handleStartConceptSession}
             onSendMessage={(text) => void sendMessageInternal(text)}
             onRetryLastTurn={handleRetryLastTurn}
             onStreamingSettled={handleStreamingSettled}
@@ -1178,6 +1433,20 @@ export function App() {
           onClose={() => setLabFailureModal(null)}
         />
       )}
+
+      {/* Global Learner Profile & AI Tutor Style Settings Modal */}
+      <ProfileModal
+        open={profileModalOpen}
+        locale={locale}
+        profile={userProfile}
+        saving={savingProfile}
+        error={profileError}
+        onClose={() => {
+          setProfileError(null);
+          setProfileModalOpen(false);
+        }}
+        onSave={handleSaveProfile}
+      />
 
       {/* Non-blocking feedback toasts for copy, export, and terminal sync actions */}
       <ToastHost />

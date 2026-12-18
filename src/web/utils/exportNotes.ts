@@ -1,4 +1,6 @@
 import type { Locale, MessageRecord, SessionRecord } from '../../shared/types.js';
+import { LEARNING_DEPTH_META, parseNextConceptsSpec } from '../../shared/socratic.js';
+import { normalizeMarkdownFences } from '../streaming/markdownStabilizer.js';
 
 function escapeTableCell(value: string): string {
   return value.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').trim();
@@ -11,12 +13,30 @@ function chooseFence(text: string): string {
   return '`'.repeat(longest + 1);
 }
 
+function cleanMessageForExport(content: string, locale: Locale): string {
+  const normalized = normalizeMarkdownFences(content);
+  let out = normalized.replace(/```depth-picker\s*\n[\s\S]*?```/gi, '');
+  out = out.replace(/```next-concepts\s*\n([\s\S]*?)```/gi, (_m, raw: string) => {
+    const spec = parseNextConceptsSpec(raw, locale);
+    if (!spec) return '';
+    const title = locale === 'zh' ? '**推荐继续学习的关联概念：**' : '**Recommended Next Concepts:**';
+    const items = spec.concepts.map(
+      (c) => `- **${c.title}** (${c.tag})${c.reason ? ` — ${c.reason}` : ''}`,
+    );
+    return [title, ...items].join('\n');
+  });
+  return out.replace(/\n{3,}/g, '\n\n').trim();
+}
+
 export function buildMarkdownExport(
   session: SessionRecord,
   messages: MessageRecord[],
   locale: Locale,
 ): string {
   const isZh = locale === 'zh';
+  const depthLabel = session.learningDepth
+    ? LEARNING_DEPTH_META[session.learningDepth]?.label[locale]
+    : null;
   const lines: string[] = [
     `# ${session.title}`,
     '',
@@ -30,6 +50,9 @@ export function buildMarkdownExport(
           ? '直接问答'
           : 'Direct'
     }`,
+    ...(depthLabel && session.tutorMode === 'socratic'
+      ? [`- **${isZh ? '理解深度' : 'Depth'}**: ${depthLabel}`]
+      : []),
     `- **${isZh ? '导出时间' : 'Exported'}**: ${new Date().toISOString()}`,
     '',
   ];
@@ -73,7 +96,7 @@ export function buildMarkdownExport(
         '',
       );
     }
-    lines.push(msg.content, '');
+    lines.push(cleanMessageForExport(msg.content, locale), '');
   }
 
   return lines.join('\n');

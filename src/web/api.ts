@@ -8,11 +8,16 @@ import type {
   LabEnvironmentState,
   LabRepairResponse,
   LabSetupResult,
+  LearnerRolePreset,
+  LearningDepth,
   Locale,
   MessageRecord,
   SessionRecord,
   StreamEvent,
+  SuggestedTopicItem,
   TutorMode,
+  UserProfile,
+  UserProfileInput,
 } from '../shared/types.js';
 
 export class ApiError extends Error {
@@ -88,6 +93,30 @@ export const api = {
     return requestJson('/api/sessions');
   },
 
+  getProfile(): Promise<{ profile: UserProfile }> {
+    return requestJson('/api/profile');
+  },
+
+  updateProfile(patch: Partial<UserProfileInput>): Promise<{ profile: UserProfile }> {
+    return requestJson('/api/profile', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    });
+  },
+
+  refreshStarterTopics(input: {
+    agentId: AgentId;
+    modelId?: string | null;
+    locale: Locale;
+    excludeTitles?: string[];
+    focusDomain?: string | null;
+  }): Promise<{ topics: SuggestedTopicItem[] }> {
+    return requestJson('/api/topics/refresh', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
   createSession(input: {
     title?: string;
     topic?: string;
@@ -96,6 +125,8 @@ export const api = {
     reasoningEffort?: string | null;
     thinkingEnabled?: boolean;
     tutorMode?: TutorMode;
+    learningDepth?: LearningDepth;
+    depthConfirmed?: boolean;
   }): Promise<{ session: SessionRecord }> {
     return requestJson('/api/sessions', {
       method: 'POST',
@@ -123,6 +154,8 @@ export const api = {
       reasoningEffort: string | null;
       thinkingEnabled: boolean;
       tutorMode: TutorMode;
+      learningDepth: LearningDepth;
+      depthConfirmed: boolean;
     }>,
   ): Promise<{ session: SessionRecord }> {
     return requestJson(`/api/sessions/${encodeURIComponent(id)}`, {
@@ -144,6 +177,7 @@ export const api = {
       terminalContext?: string | null;
       labEnv?: LabEnvironmentState | null;
       locale?: Locale;
+      isConceptEntry?: boolean;
     },
   ): Promise<{
     userMessage: MessageRecord;
@@ -157,6 +191,7 @@ export const api = {
         terminalContext: options?.terminalContext || undefined,
         labEnv: options?.labEnv || undefined,
         locale: options?.locale || 'zh',
+        isConceptEntry: options?.isConceptEntry ? true : undefined,
       }),
     });
   },

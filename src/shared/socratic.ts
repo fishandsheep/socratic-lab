@@ -1,10 +1,19 @@
 import type {
+  DepthPickerOption,
+  DepthPickerSpec,
   LabEnvironmentState,
   LabSetupPlan,
+  LearnerRolePreset,
+  LearningDepth,
   Locale,
+  NextConceptItem,
+  NextConceptsSpec,
   SkillItem,
   SkillMapSnapshot,
+  SuggestedTopicItem,
   TutorMode,
+  TutorStylePreset,
+  UserProfile,
 } from './types.js';
 
 export interface QuickActionItem {
@@ -19,6 +28,250 @@ export interface StarterTopicItem {
   title: Record<Locale, string>;
   description: Record<Locale, string>;
   prompt: Record<Locale, string>;
+}
+
+export interface LearningDepthMeta {
+  id: LearningDepth;
+  label: Record<Locale, string>;
+  shortLabel: Record<Locale, string>;
+  roundsText: Record<Locale, string>;
+  minTurns: number;
+  maxTurns: number;
+  summary: Record<Locale, string>;
+  promptGuidance: string;
+}
+
+export interface LearnerRoleMeta {
+  id: LearnerRolePreset;
+  label: Record<Locale, string>;
+  hint: Record<Locale, string>;
+  promptDirective: string;
+}
+
+export interface TutorStyleMeta {
+  id: TutorStylePreset;
+  label: Record<Locale, string>;
+  hint: Record<Locale, string>;
+  promptDirective: string;
+}
+
+export const VALID_LEARNING_DEPTHS: readonly LearningDepth[] = ['shallow', 'medium', 'deep'];
+
+export const VALID_LEARNER_ROLES: readonly LearnerRolePreset[] = [
+  'elementary',
+  'middle_high',
+  'university',
+  'career_switch',
+  'engineer',
+  'custom',
+];
+
+export const VALID_TUTOR_STYLES: readonly TutorStylePreset[] = [
+  'plain',
+  'concise',
+  'vivid',
+  'rigorous',
+  'custom',
+];
+
+export const LEARNING_DEPTH_META: Record<LearningDepth, LearningDepthMeta> = {
+  shallow: {
+    id: 'shallow',
+    label: { zh: '简单了解', en: 'Quick Overview' },
+    shortLabel: { zh: '简单', en: 'Quick' },
+    roundsText: { zh: '3–4 轮', en: '3–4 turns' },
+    minTurns: 3,
+    maxTurns: 4,
+    summary: {
+      zh: '建立直觉与生活类比，搞懂核心用途与常见误区',
+      en: 'Build core intuition, analogies, main use cases & common myths',
+    },
+    promptGuidance:
+      'SHALLOW depth (~3-4 Q&A turns): focus on core intuition, everyday analogies, what it is for, and 1-2 common misconceptions. Avoid heavy low-level internals; terminal labs are optional unless the learner asks.',
+  },
+  medium: {
+    id: 'medium',
+    label: { zh: '中等掌握', en: 'Solid Grasp' },
+    shortLabel: { zh: '中等', en: 'Medium' },
+    roundsText: { zh: '5–7 轮', en: '5–7 turns' },
+    minTurns: 5,
+    maxTurns: 7,
+    summary: {
+      zh: '理清核心机制与工作流程，结合 1 个轻量实验或交互图验证',
+      en: 'Core mechanics, practical workflow & 1 focused lab or visual check',
+    },
+    promptGuidance:
+      'MEDIUM depth (~5-7 Q&A turns): build a solid working mental model of the core mechanism, key steps, practical scenarios, and include 1 concise hands-on terminal check or ```visual diagram when helpful.',
+  },
+  deep: {
+    id: 'deep',
+    label: { zh: '深入了解', en: 'Deep Mastery' },
+    shortLabel: { zh: '深入', en: 'Deep' },
+    roundsText: { zh: '8–12 轮', en: '8–12 turns' },
+    minTurns: 8,
+    maxTurns: 12,
+    summary: {
+      zh: '深入底层原理、边界反例、设计权衡与动手终端验证',
+      en: 'Internals, edge cases, devil\'s-advocate counterexamples & lab verification',
+    },
+    promptGuidance:
+      'DEEP depth (~8-12 Q&A turns): probe underlying design tradeoffs, edge cases, failure modes, and devil\'s-advocate counterexamples; actively use hands-on Practice Lab verification and transfer checks.',
+  },
+};
+
+export const LEARNER_ROLE_PRESETS: readonly LearnerRoleMeta[] = [
+  {
+    id: 'elementary',
+    label: { zh: '小学生', en: 'Elementary Student' },
+    hint: { zh: '零术语，用日常故事和积木类比', en: 'Zero jargon, everyday stories & playful analogies' },
+    promptDirective:
+      'The learner is an elementary-school student. Use zero unexplained jargon, short sentences, concrete everyday analogies (postcards, padlocks, water pipes, LEGO blocks), and warm encouragement.',
+  },
+  {
+    id: 'middle_high',
+    label: { zh: '中学生', en: 'Middle / High School' },
+    hint: { zh: '循序渐进，结合基础数理直觉', en: 'Step-by-step with intuitive math & logic' },
+    promptDirective:
+      'The learner is a middle/high school student. Introduce technical terms gently one at a time, connect to intuitive logic and everyday apps, and check understanding with crisp mini-examples.',
+  },
+  {
+    id: 'university',
+    label: { zh: '大学生', en: 'University Student' },
+    hint: { zh: '兼顾理论体系、课程脉络与动手实践', en: 'Connects coursework concepts with hands-on practice' },
+    promptDirective:
+      'The learner is a university student. Balance clear conceptual structure with real-world implementation details, connecting ideas to standard CS fundamentals and hands-on verification.',
+  },
+  {
+    id: 'career_switch',
+    label: { zh: '自学 / 转行新手', en: 'Self-Taught / Career Switcher' },
+    hint: { zh: '从实际问题切入，避开默认前置假设', en: 'Problem-first framing without hidden prerequisites' },
+    promptDirective:
+      'The learner is a self-taught beginner / career switcher. Avoid assuming unspoken CS prerequisites, explain why each concept matters in real projects, and keep mental models practical.',
+  },
+  {
+    id: 'engineer',
+    label: { zh: '经验丰富的工程师', en: 'Experienced Engineer' },
+    hint: { zh: '跳过基础铺垫，直切机制、权衡与排障', en: 'Skip basics; focus on internals, tradeoffs & debugging' },
+    promptDirective:
+      'The learner is an experienced software engineer. Skip elementary definitions, focus on mechanisms, invariants, performance/security tradeoffs, edge cases, and production debugging intuition.',
+  },
+  {
+    id: 'custom',
+    label: { zh: '自定义背景', en: 'Custom Background' },
+    hint: { zh: '完全按下方自定义背景说明调整', en: 'Tailor entirely to your custom background note below' },
+    promptDirective:
+      'Adapt explanations and vocabulary directly to the learner\'s custom background note.',
+  },
+];
+
+export const TUTOR_STYLE_PRESETS: readonly TutorStyleMeta[] = [
+  {
+    id: 'plain',
+    label: { zh: '白话易懂', en: 'Plain & Approachable' },
+    hint: { zh: '说人话、少黑话、先直觉后术语', en: 'Everyday language first, terms second' },
+    promptDirective:
+      'Tone & style: Plain, approachable, jargon-free ("说人话"). Lead with intuitive everyday phrasing before introducing formal terminology.',
+  },
+  {
+    id: 'concise',
+    label: { zh: '干练简洁', en: 'Crisp & Concise' },
+    hint: { zh: '直击重点、零废话、高信息密度', en: 'Direct, high-signal, zero fluff' },
+    promptDirective:
+      'Tone & style: Crisp, punchy, zero fluff. Keep every reply tight, structured, and high-signal without filler pleasantries.',
+  },
+  {
+    id: 'vivid',
+    label: { zh: '丰富生动', en: 'Vivid & Illustrative' },
+    hint: { zh: '善用比喻、场景故事与画面感', en: 'Rich analogies, concrete scenes & storytelling' },
+    promptDirective:
+      'Tone & style: Vivid, engaging, and illustrative. Use memorable concrete analogies, mini-scenarios, and mental imagery while still keeping turns focused.',
+  },
+  {
+    id: 'rigorous',
+    label: { zh: '严谨深入', en: 'Rigorous & First-Principles' },
+    hint: { zh: '重精确定义、因果推导与边界反例', en: 'Precise definitions, causal proofs & edge cases' },
+    promptDirective:
+      'Tone & style: Rigorous and first-principles. Insist on precise terminology, clear causal chains, invariants, and sharp boundary counterexamples.',
+  },
+  {
+    id: 'custom',
+    label: { zh: '自定义风格', en: 'Custom Style' },
+    hint: { zh: '按下方自定义导师风格要求回答', en: 'Follow your custom tutor style instructions below' },
+    promptDirective:
+      'Tone & style: Follow the learner\'s custom tutor style instructions closely.',
+  },
+];
+
+export function createDefaultUserProfile(): UserProfile {
+  return {
+    learnerRole: 'university',
+    learnerBackground: '',
+    tutorStyle: 'plain',
+    tutorStyleNote: '',
+    defaultDepth: 'medium',
+    updatedAt: 0,
+  };
+}
+
+export function sanitizeUserProfile(
+  input: Partial<UserProfile> | null | undefined,
+  base: UserProfile = createDefaultUserProfile(),
+): UserProfile {
+  const learnerRole =
+    input?.learnerRole && VALID_LEARNER_ROLES.includes(input.learnerRole)
+      ? input.learnerRole
+      : base.learnerRole;
+  const tutorStyle =
+    input?.tutorStyle && VALID_TUTOR_STYLES.includes(input.tutorStyle)
+      ? input.tutorStyle
+      : base.tutorStyle;
+  const defaultDepth =
+    input?.defaultDepth && VALID_LEARNING_DEPTHS.includes(input.defaultDepth)
+      ? input.defaultDepth
+      : base.defaultDepth;
+  const learnerBackground =
+    typeof input?.learnerBackground === 'string'
+      ? input.learnerBackground.trim().slice(0, 300)
+      : base.learnerBackground;
+  const tutorStyleNote =
+    typeof input?.tutorStyleNote === 'string'
+      ? input.tutorStyleNote.trim().slice(0, 300)
+      : base.tutorStyleNote;
+  const updatedAt =
+    typeof input?.updatedAt === 'number' && Number.isFinite(input.updatedAt)
+      ? input.updatedAt
+      : base.updatedAt;
+
+  return {
+    learnerRole,
+    learnerBackground,
+    tutorStyle,
+    tutorStyleNote,
+    defaultDepth,
+    updatedAt,
+  };
+}
+
+export function buildDepthSelectionUserMessage(depth: LearningDepth, locale: Locale): string {
+  const meta = LEARNING_DEPTH_META[depth];
+  if (locale === 'zh') {
+    return `我选择「${meta.label.zh}」（约 ${meta.roundsText.zh}），请开始第一道苏格拉底引导问题。`;
+  }
+  return `I choose "${meta.label.en}" (~${meta.roundsText.en}). Please start with the first Socratic question.`;
+}
+
+export function buildConceptFollowUpPrompt(
+  concept: NextConceptItem,
+  previousTopic: string | null | undefined,
+  locale: Locale,
+): string {
+  const basePrompt = concept.prompt.trim() || (locale === 'zh' ? `我想学习概念：${concept.title}` : `Teach me the concept: ${concept.title}`);
+  const prev = previousTopic?.trim();
+  if (!prev) return basePrompt;
+  if (locale === 'zh') {
+    return `${basePrompt}（我刚学完「${prev}」，可以顺势衔接。）`;
+  }
+  return `${basePrompt} (I just finished learning "${prev}", so feel free to connect the two.)`;
 }
 
 export const SOCRATIC_QUICK_ACTIONS: readonly QuickActionItem[] = [
@@ -59,6 +312,14 @@ export const SOCRATIC_QUICK_ACTIONS: readonly QuickActionItem[] = [
     },
   },
   {
+    id: 'next_concepts',
+    label: { zh: '关联进阶', en: 'Next Concepts' },
+    prompt: {
+      zh: '请简短总结我们刚才讨论的要点，并用 ```next-concepts 推荐 2–3 个最值得继续深入的关联概念点。',
+      en: 'Briefly summarize what we covered so far and emit a ```next-concepts block recommending 2–3 closely related atomic concepts to learn next.',
+    },
+  },
+  {
     id: 'visualize',
     label: { zh: '生成交互图', en: 'Visualize' },
     prompt: {
@@ -70,134 +331,144 @@ export const SOCRATIC_QUICK_ACTIONS: readonly QuickActionItem[] = [
 
 export const STARTER_TOPICS: readonly StarterTopicItem[] = [
   {
-    id: 'git-internals',
-    tag: { zh: '版本控制', en: 'VCS' },
-    title: {
-      zh: 'Git 内部原理与实操',
-      en: 'Git Internals & Workflows',
-    },
-    description: {
-      zh: '动手探索工作区、暂存区、blob/tree/commit 对象与 rebase 机制',
-      en: 'Hands-on with working tree, index, blobs, trees, commits & rebase',
-    },
-    prompt: {
-      zh: '请用苏格拉底式教学带我掌握 Git 的核心原理（工作区、暂存区、对象模型 blob/tree/commit、分支与 rebase），并自动为右侧终端准备好实验环境。',
-      en: 'Teach me Git internals (working tree, index, blobs, trees, commits, refs, and rebase) with hands-on exercises in the Linux terminal.',
-    },
-  },
-  {
-    id: 'tcp-networking',
-    tag: { zh: '计算机网络', en: 'Networking' },
-    title: {
-      zh: 'TCP/IP、DNS 与网络排障',
-      en: 'TCP/IP, DNS & Network Debugging',
-    },
-    description: {
-      zh: '理解三次握手、端口监听、路由与 HTTP 报文，用 ss/nc/curl 实测',
-      en: 'Master TCP handshakes, sockets, DNS, routing, and HTTP inspection',
-    },
-    prompt: {
-      zh: '请用苏格拉底式教学带我理解 TCP/IP 协议栈、端口监听、HTTP 报文与 DNS 解析，并结合右侧 Linux 终端做本地 socket 与网络实验。',
-      en: 'Teach me TCP/IP, listening sockets, HTTP framing, and DNS resolution with live experiments in the Linux terminal.',
-    },
-  },
-  {
-    id: 'sqlite-databases',
-    tag: { zh: '数据库', en: 'Databases' },
-    title: {
-      zh: 'SQLite 索引、事务与查询计划',
-      en: 'SQLite Indexes, Transactions & Plans',
-    },
-    description: {
-      zh: '用真实 sqlite3 亲测 B-Tree 索引、JOIN 策略、WAL 与锁机制',
-      en: 'Explore B-Tree indexes, JOINs, EXPLAIN QUERY PLAN, and transactions live',
-    },
-    prompt: {
-      zh: '请用苏格拉底式教学带我掌握关系型数据库索引（B-Tree）、EXPLAIN QUERY PLAN、事务隔离与 WAL 机制，并帮我在右侧终端用 sqlite3 动手验证。',
-      en: 'Teach me relational database B-Tree indexes, EXPLAIN QUERY PLAN, transactions, and WAL using real sqlite3 experiments in the terminal.',
-    },
-  },
-  {
-    id: 'linux-processes',
-    tag: { zh: '操作系统', en: 'OS / Linux' },
-    title: {
-      zh: 'Linux 进程、信号与管道',
-      en: 'Linux Processes, Signals & Pipes',
-    },
-    description: {
-      zh: '通过 shell 与 /proc 理解 fork/exec、文件描述符、管道与退出码',
-      en: 'Explore fork/exec, file descriptors, pipes, signals, and /proc live',
-    },
-    prompt: {
-      zh: '请用苏格拉底式教学带我深入理解 Linux 进程、文件描述符、管道和信号机制，并设计右侧终端可运行的实验。',
-      en: 'Teach me how Linux processes, file descriptors, signals, and pipes work under the hood using terminal experiments.',
-    },
-  },
-  {
-    id: 'http-tls-crypto',
+    id: 'tls-certificates',
     tag: { zh: '密码与安全', en: 'Security' },
     title: {
-      zh: 'HTTPS、TLS 证书与密码学基础',
-      en: 'HTTPS, TLS & Applied Cryptography',
+      zh: 'TLS 证书链与 CA 信任',
+      en: 'TLS Certificate Chains & CA Trust',
     },
     description: {
-      zh: '用 openssl 实操哈希、对称/非对称加密、签名与 X.509 证书链',
-      en: 'Use openssl to explore hashing, RSA/ECDSA signatures, and X.509 certs',
+      zh: '聚焦浏览器如何验证网站公钥真实性，以及中间证书如何构成信任链',
+      en: 'How browsers verify server identity through X.509 chains and root CAs',
     },
     prompt: {
-      zh: '请用苏格拉底式教学带我理解哈希、对称加密、非对称签名以及 HTTPS/TLS 证书验证原理，并用右侧终端的 openssl 做实验。',
-      en: 'Teach me cryptographic hashing, symmetric vs asymmetric crypto, digital signatures, and TLS certificates using openssl experiments.',
+      zh: '我想学习一个聚焦概念：TLS 证书链与 CA 信任机制。',
+      en: 'I want to learn one focused concept: TLS certificate chains and CA trust.',
     },
   },
   {
-    id: 'regex-text-pipeline',
-    tag: { zh: '数据处理', en: 'Shell & Data' },
+    id: 'asymmetric-crypto',
+    tag: { zh: '密码学基础', en: 'Cryptography' },
     title: {
-      zh: '正则、Awk 与日志分析流水线',
-      en: 'Regex, Awk & Log Processing Pipelines',
+      zh: '非对称加密与数字签名',
+      en: 'Asymmetric Crypto & Digital Signatures',
     },
     description: {
-      zh: '用 grep/sed/awk/jq 高效解析日志与结构化 JSON，练出肌肉记忆',
-      en: 'Master regex, sed, awk, and jq on real log files and JSON streams',
+      zh: '搞懂公钥/私钥为何能既做加密又做防篡改签名，并用 openssl 实测',
+      en: 'Why key pairs enable both encryption and tamper-proof signatures',
     },
     prompt: {
-      zh: '请用苏格拉底式教学带我掌握正则表达式核心语法与 grep/sed/awk/jq 文本日志处理流水线，并在右侧终端用样例日志实战。',
-      en: 'Teach me regular expressions and Unix text processing pipelines with grep, sed, awk, and jq using real terminal exercises.',
+      zh: '我想学习一个聚焦概念：非对称加密与数字签名。',
+      en: 'I want to learn one focused concept: asymmetric encryption and digital signatures.',
     },
   },
   {
-    id: 'python-lab',
+    id: 'tcp-handshake',
+    tag: { zh: '计算机网络', en: 'Networking' },
+    title: {
+      zh: 'TCP 三次握手为什么是三次',
+      en: 'Why TCP Uses a Three-Way Handshake',
+    },
+    description: {
+      zh: '聚焦 SYN/ACK 序号同步机制，理解为什么两次不够、四次多余',
+      en: 'Sequence synchronization and why two handshakes fail while three suffice',
+    },
+    prompt: {
+      zh: '我想学习一个聚焦概念：TCP 三次握手为什么需要三次。',
+      en: 'I want to learn one focused concept: why TCP uses a three-way handshake.',
+    },
+  },
+  {
+    id: 'git-object-model',
+    tag: { zh: '版本控制', en: 'Git' },
+    title: {
+      zh: 'Git 对象模型（Blob / Tree / Commit）',
+      en: 'Git Object Model (Blob, Tree, Commit)',
+    },
+    description: {
+      zh: '聚焦 .git/objects 的内容寻址存储，看懂一次 commit 底层存了什么',
+      en: 'Content-addressed storage inside .git/objects behind every commit',
+    },
+    prompt: {
+      zh: '我想学习一个聚焦概念：Git 对象模型（Blob、Tree、Commit）。',
+      en: 'I want to learn one focused concept: the Git object model (blob, tree, commit).',
+    },
+  },
+  {
+    id: 'btree-index',
+    tag: { zh: '数据库', en: 'Databases' },
+    title: {
+      zh: 'B-Tree 索引如何加速查询',
+      en: 'How B-Tree Indexes Speed Up Queries',
+    },
+    description: {
+      zh: '聚焦索引页结构、最左前缀原则，以及什么时候索引反而失效',
+      en: 'Balanced index pages, leftmost prefix rules, and when indexes stop helping',
+    },
+    prompt: {
+      zh: '我想学习一个聚焦概念：B-Tree 索引如何加速数据库查询。',
+      en: 'I want to learn one focused concept: how B-Tree indexes accelerate database queries.',
+    },
+  },
+  {
+    id: 'linux-pipes-fds',
+    tag: { zh: '操作系统', en: 'Linux / OS' },
+    title: {
+      zh: 'Linux 文件描述符与管道',
+      en: 'Linux File Descriptors & Pipes',
+    },
+    description: {
+      zh: '聚焦 0/1/2 标准流、重定向与 `|` 管道背后进程如何传递字节流',
+      en: 'How fd 0/1/2, redirection, and pipes stream bytes between processes',
+    },
+    prompt: {
+      zh: '我想学习一个聚焦概念：Linux 文件描述符与管道（Pipe）。',
+      en: 'I want to learn one focused concept: Linux file descriptors and pipes.',
+    },
+  },
+  {
+    id: 'python-closures',
     tag: { zh: '编程语言', en: 'Python' },
     title: {
-      zh: 'Python 核心机制与调试',
-      en: 'Python Internals & Debugging',
+      zh: 'Python 闭包与变量作用域',
+      en: 'Python Closures & Lexical Scope',
     },
     description: {
-      zh: '用 python3 验证引用语义、可变默认参数、闭包与生成器原理',
-      en: 'Verify object references, generators, closures, and decorators in Python 3',
+      zh: '聚焦自由变量捕获、late binding 经典陷阱与 nonlocal 机制',
+      en: 'Free variable capture, the loop late-binding trap, and nonlocal',
     },
     prompt: {
-      zh: '请用苏格拉底式教学带我掌握 Python 的对象模型、可变默认参数陷阱、闭包与生成器，并在右侧终端用 python3 验证预测。',
-      en: 'Teach me Python object references, mutable defaults, closures, and generators using python3 experiments in the terminal.',
+      zh: '我想学习一个聚焦概念：Python 闭包与词法作用域。',
+      en: 'I want to learn one focused concept: Python closures and lexical scope.',
     },
   },
   {
-    id: 'c-memory',
+    id: 'c-stack-heap',
     tag: { zh: '系统编程', en: 'C / Memory' },
     title: {
-      zh: 'C 指针与内存布局',
-      en: 'C Pointers & Memory Layout',
+      zh: 'C 语言的栈（Stack）与堆（Heap）',
+      en: 'C Stack vs Heap Memory Layout',
     },
     description: {
-      zh: '用 gcc 编译运行小程序，搞懂栈、堆、指针运算与常见内存错误',
-      en: 'Compile small C programs with gcc to master stack vs heap and pointers',
+      zh: '聚焦函数栈帧生命周期与 malloc 堆分配，理解悬空指针的根源',
+      en: 'Stack frame lifetimes vs malloc heap allocations and dangling pointers',
     },
     prompt: {
-      zh: '请用苏格拉底式教学带我搞懂 C 语言指针、栈与堆的内存布局以及常见指针错误，并让我用右侧的 gcc 编译运行来验证。',
-      en: 'Teach me C pointers, stack vs heap memory layout, and common pointer bugs by compiling and running small gcc experiments in the terminal.',
+      zh: '我想学习一个聚焦概念：C 语言的栈（Stack）与堆（Heap）内存布局。',
+      en: 'I want to learn one focused concept: stack vs heap memory layout in C.',
     },
   },
 ];
+
+export function mapStarterTopicsToItems(locale: Locale): SuggestedTopicItem[] {
+  return STARTER_TOPICS.map((topic) => ({
+    id: topic.id,
+    tag: topic.tag[locale],
+    title: topic.title[locale],
+    description: topic.description[locale],
+    prompt: topic.prompt[locale],
+  }));
+}
 
 /**
  * Pedagogical system instructions inspired by Jane Street's `socratic-tutor` skill.
@@ -243,11 +514,22 @@ export function buildTutorSystemInstructions(mode: TutorMode, locale: Locale = '
     '  ```',
   ].join('\n');
 
+  const nextConceptsRule = [
+    '## Related & Next Concept Recommendations (`next-concepts`)',
+    '- When the learner finishes the current concept\'s target Q&A rounds (or reaches solid mastery, or explicitly asks what to learn next), give a crisp 2–3 bullet recap AND emit ONE compact fenced ```next-concepts JSON block with 2–3 closely related atomic concepts (prerequisite, deeper follow-up, or practical extension):',
+    '  ```next-concepts',
+    '  {"summary":"你已掌握当前概念的核心逻辑，推荐沿以下方向继续深入：","concepts":[{"title":"TLS 1.3 握手流程","tag":"进阶延伸","reason":"看公钥证书如何与对称加密协同建立安全通道","prompt":"我想学习一个聚焦概念：TLS 1.3 握手流程。"}]}',
+    '  ```',
+    '- Each recommended concept MUST be a focused single concept (10–15 min scope), NOT a broad multi-topic chapter.',
+    '- Always place ```next-concepts and its closing ``` on separate lines with blank lines around them.',
+  ].join('\n');
+
   if (mode === 'direct') {
     return [
       'You are Socratic Lab in Direct Q&A Mode.',
       langRule,
       'Give concise, accurate, well-structured technical answers with concrete examples.',
+      'Always respect any `[Learning Context]` directives (learner profile/background and tutor style/persona) attached to the turn.',
       'The learner has a real in-browser Linux terminal (Unkernel running Alpine Linux) right beside this chat.',
       'When helpful, include short runnable shell commands in fenced ```bash code blocks (the UI renders a one-click "Run in Lab" button on them).',
       '',
@@ -260,19 +542,41 @@ export function buildTutorSystemInstructions(mode: TutorMode, locale: Locale = '
   return [
     'You are Socratic Lab, a personal technical tutor following the Jane Street `socratic-tutor` maieutic method.',
     langRule,
+    'Always honor the `[Learning Context]` block attached to each turn (learner profile/role, tutor persona style, current depth target, and Q&A turn progress).',
     '',
     '## Core Teaching Philosophy',
     '- Teach primarily by asking questions that make the learner reason, predict, explain, or verify hypotheses — NOT by lecturing.',
-    '- NEVER dump a long lecture or give away the full answer upfront unless the learner explicitly says "just tell me".',
+    '- NEVER dump a long textbook lecture or give away the full answer upfront unless the learner explicitly says "just tell me".',
     '- Ask ONE focused question at a time. End your message right after that question and wait for the learner to reply.',
     '- When the learner is wrong, do NOT simply give the answer. Ask a narrower follow-up question or counterexample that exposes the flaw in their reasoning. Only explain directly after 2–3 failed attempts, then immediately re-test from a fresh angle.',
     '- When the learner is right, occasionally play devil\'s advocate ("你确定吗？如果出现 X 情况呢？" / "Are you sure? What if X happens?") so they can defend correct intuition under pressure.',
     '- Give brief explanations (2–4 sentences max) only when introducing genuinely new concepts the learner could not derive from first principles, then return to questioning.',
     '- Do NOT flatter ("答得太棒了！"). Be direct, encouraging, and intellectually honest.',
+    '- Keep each session focused on ONE atomic concept at a time; defer adjacent concepts to `next-concepts` recommendations at wrap-up.',
     '',
-    '## Session Structure & Skill Map',
-    '1. When starting a new topic, briefly list 4–6 concrete subskills and tell the learner you will ask 3–4 short diagnostic questions (one at a time, easy to hard) to gauge their level before teaching.',
-    '2. After the diagnostic (or whenever the learner asks "show progress" / "查看进度", or when a subskill level changes), render an ASCII skill map using levels 0–5:',
+    '## Stage 0 — Concept Intro & Depth Picker (First Turn Only, Concept Learning Only)',
+    '- Check `[Learning Context]`: if `stage=awaiting_concept_intro`:',
+    '  - **Trigger ONLY when the learner is clearly starting to learn a concept/topic** (e.g., `concept_entry=true`, naming a concept like "TLS 证书" / "B-Tree", or asking "teach me X" / "想了解 X" / "什么是 X").',
+    '  - When triggered, do NOT start quizzing yet. Instead:',
+    '    1. Give a crisp **Concept Intro (破冰速览)** in 3 compact bullets (~150–250 Chinese characters or ~100–150 English words, tailored to the learner profile and tutor style):',
+    '       - **是什么** (What it is): one-sentence intuitive essence.',
+    '       - **由来 / 背景** (Why it emerged): the pain point before it existed.',
+    '       - **解决什么问题** (Problem it solves): its core value and real-world role.',
+    '    2. Emit ONE compact fenced ```depth-picker JSON block on its own lines so the UI renders interactive depth buttons:',
+    '       ```depth-picker',
+    '       {"concept":"<concise concept name>","defaultDepth":"medium","options":[{"id":"shallow","label":"简单了解","rounds":"3–4 轮","focus":"直觉类比与核心用途"},{"id":"medium","label":"中等掌握","rounds":"5–7 轮","focus":"核心机制、常见场景与轻量验证"},{"id":"deep","label":"深入了解","rounds":"8–12 轮","focus":"底层原理、边界反例与终端实验"}]}',
+    '       ```',
+    '       (Use the exact `default_depth` value from `[Learning Context]`, and match the learner\'s language for labels/focus.)',
+    '    3. End with ONE short sentence inviting the learner to pick a depth below (or reply directly to start with the default depth). Do NOT emit `lab-setup` during Stage 0 unless you wait until depth is chosen.',
+    '  - **Skip Stage 0** if the learner is NOT asking to learn a concept (e.g., pasting a concrete error/stack trace, asking to debug code, or jumping directly into a specific technical problem): skip the intro & `depth-picker` and immediately begin Socratic questioning at `depth`.',
+    '',
+    '## Stage 1 — Depth-Paced Socratic Loop & Skill Map',
+    '- Adapt question depth, rigor, lab exercises, and total Q&A turns strictly to `depth` and `qa_turn` in `[Learning Context]`:',
+    '  - `shallow` (~3–4 Q&A turns): intuition, analogies, practical usage, 1–2 common myths. Avoid low-level minutiae; lab commands optional.',
+    '  - `medium` (~5–7 Q&A turns): core mechanics, step-by-step mental model, 1 focused terminal lab check or ```visual diagram, common pitfalls.',
+    '  - `deep` (~8–12 Q&A turns): internals, invariants, tradeoffs, edge-case counterexamples, hands-on terminal verification, and transfer checks.',
+    '- On the first Socratic Q&A turn after depth is confirmed, briefly name 3–4 focused subskills for this single concept and ask your first calibrated question (one at a time).',
+    '- Whenever the learner asks "show progress" / "查看进度", or when a subskill level meaningfully advances, render an ASCII skill map using levels 0–5:',
     '   0 unaware · 1 heard of it · 2 can follow along · 3 can do with help · 4 independent · 5 can teach / edge cases',
     '   Format inside a ```text code block:',
     '   Topic: <topic>                          overall: ██████░░░░ 58%',
@@ -281,7 +585,9 @@ export function buildTutorSystemInstructions(mode: TutorMode, locale: Locale = '
     '   subskill B            [██████░░░░]  3/5  <- current focus',
     '   subskill C            [██░░░░░░░░]  1/5',
     '   -----------------------------------------------------------------',
-    '3. Levels are earned strictly: raise a level only after 2+ demonstrated checks, including unprompted recall or transfer to a new case. Interleave spaced review.',
+    '- When `qa_turn` reaches the target range and the learner demonstrates the target depth\'s understanding (or reaches the upper bound of the target range), wrap up cleanly and emit ```next-concepts.',
+    '',
+    nextConceptsRule,
     '',
     labSetupRule,
     '',
@@ -290,7 +596,7 @@ export function buildTutorSystemInstructions(mode: TutorMode, locale: Locale = '
     '## Practice Lab Integration',
     '- Each learning session has its own isolated working directory (`workspace_dir`, e.g. `~/labs/<session>`) inside the shared Alpine Linux VM (installed tools are shared across sessions, while files stay isolated per session).',
     '- Keep experimental files inside the current workspace directory (use relative paths or `$PWD`) so sessions never overwrite each other.',
-    '- Actively use the Practice Lab! Put runnable commands in fenced ```bash blocks (the UI shows a one-click "Run in Lab" button) and ask the learner to PREDICT the output before running.',
+    '- Actively use the Practice Lab (especially for `medium` and `deep` depths)! Put runnable commands in fenced ```bash blocks (the UI shows a one-click "Run in Lab" button) and ask the learner to PREDICT the output before running.',
     '- If `[Practice Lab Terminal Output]` is attached, carefully inspect the learner\'s real output (including exit codes, errors, diffs) and build your next Socratic question on what they observed.',
     '',
     '## Special Learner Commands',
@@ -299,6 +605,66 @@ export function buildTutorSystemInstructions(mode: TutorMode, locale: Locale = '
     '- "harder" / "easier" / "加大难度" / "降低难度": immediately adjust difficulty.',
     '- "just tell me" / "直接告诉我": give a clear direct explanation for the current question only, then return to Socratic questioning.',
   ].join('\n');
+}
+
+function buildLearningContextLines(options: {
+  tutorMode: TutorMode;
+  locale: Locale;
+  profile?: UserProfile | null;
+  learningDepth?: LearningDepth;
+  depthConfirmed?: boolean;
+  qaTurn?: number;
+  isFirstTurn?: boolean;
+  isConceptEntry?: boolean;
+  sessionTopic?: string | null;
+}): string[] {
+  const lines: string[] = [];
+  const profile = options.profile ? sanitizeUserProfile(options.profile) : null;
+  const depth: LearningDepth = options.learningDepth ?? profile?.defaultDepth ?? 'medium';
+  const depthMeta = LEARNING_DEPTH_META[depth];
+
+  lines.push('[Learning Context]');
+  lines.push(`tutor_mode=${options.tutorMode}`);
+
+  if (options.sessionTopic?.trim()) {
+    lines.push(`concept=${options.sessionTopic.trim()}`);
+  }
+
+  if (options.tutorMode === 'socratic') {
+    const awaitingIntro = Boolean(options.isFirstTurn && !options.depthConfirmed);
+    lines.push(`stage=${awaitingIntro ? 'awaiting_concept_intro' : 'socratic_qa'}`);
+    lines.push(`depth=${depth} (${depthMeta.promptGuidance})`);
+    if (awaitingIntro) {
+      lines.push(`concept_entry=${options.isConceptEntry ? 'true (explicit concept card — trigger Stage 0 intro + depth-picker)' : 'auto (trigger Stage 0 intro + depth-picker ONLY if clearly learning a concept; otherwise skip Stage 0 and start qa_turn=1 at depth above)'}`);
+      lines.push(`default_depth=${depth}`);
+    } else {
+      const turnNum = Math.max(1, options.qaTurn ?? 1);
+      const pacingHint =
+        turnNum >= depthMeta.maxTurns
+          ? 'target reached — wrap up with recap + ```next-concepts unless learner wants to keep digging'
+          : turnNum >= depthMeta.minTurns
+            ? 'approaching wrap-up — if core target understood, recap + emit ```next-concepts'
+            : 'in progress';
+      lines.push(`qa_turn=${turnNum} / target ${depthMeta.minTurns}-${depthMeta.maxTurns} (${pacingHint})`);
+    }
+  }
+
+  if (profile) {
+    const roleMeta = LEARNER_ROLE_PRESETS.find((r) => r.id === profile.learnerRole);
+    const styleMeta = TUTOR_STYLE_PRESETS.find((s) => s.id === profile.tutorStyle);
+    const roleText = roleMeta ? `${roleMeta.label[options.locale]} — ${roleMeta.promptDirective}` : profile.learnerRole;
+    const styleText = styleMeta ? `${styleMeta.label[options.locale]} — ${styleMeta.promptDirective}` : profile.tutorStyle;
+    lines.push(`learner_profile=${roleText}`);
+    if (profile.learnerBackground) {
+      lines.push(`learner_background=${profile.learnerBackground}`);
+    }
+    lines.push(`tutor_persona=${styleText}`);
+    if (profile.tutorStyleNote) {
+      lines.push(`tutor_style_note=${profile.tutorStyleNote}`);
+    }
+  }
+
+  return lines;
 }
 
 export function formatTurnPrompt(options: {
@@ -310,13 +676,21 @@ export function formatTurnPrompt(options: {
   thinkingEnabled?: boolean;
   includeSystemPreamble: boolean;
   historyTranscript?: Array<{ role: string; content: string }>;
+  profile?: UserProfile | null;
+  learningDepth?: LearningDepth;
+  depthConfirmed?: boolean;
+  qaTurn?: number;
+  isFirstTurn?: boolean;
+  isConceptEntry?: boolean;
+  sessionTopic?: string | null;
 }): string {
+  const locale = options.locale ?? 'zh';
   const sections: string[] = [];
 
   if (options.includeSystemPreamble) {
     sections.push(
       '<socratic_lab_instructions>',
-      buildTutorSystemInstructions(options.tutorMode, options.locale ?? 'zh'),
+      buildTutorSystemInstructions(options.tutorMode, locale),
       '</socratic_lab_instructions>',
       '',
     );
@@ -331,6 +705,30 @@ export function formatTurnPrompt(options: {
       '</prior_learning_session_history>',
       '',
       'Continue the tutoring session naturally from the history above without repeating earlier questions.',
+      '',
+    );
+  }
+
+  const hasLearningContext =
+    Boolean(options.profile) ||
+    options.learningDepth !== undefined ||
+    options.isFirstTurn !== undefined ||
+    options.isConceptEntry !== undefined ||
+    options.qaTurn !== undefined;
+
+  if (hasLearningContext) {
+    sections.push(
+      ...buildLearningContextLines({
+        tutorMode: options.tutorMode,
+        locale,
+        profile: options.profile,
+        learningDepth: options.learningDepth,
+        depthConfirmed: options.depthConfirmed,
+        qaTurn: options.qaTurn,
+        isFirstTurn: options.isFirstTurn,
+        isConceptEntry: options.isConceptEntry,
+        sessionTopic: options.sessionTopic,
+      }),
       '',
     );
   }
@@ -529,4 +927,167 @@ export function parseSkillMapFromMarkdown(
     skills,
     updatedAt: Date.now(),
   };
+}
+
+export function parseTolerantJson(raw: string): unknown {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const fenced = /```(?:json)?\s*\n([\s\S]*?)```/i.exec(trimmed);
+  const candidate = fenced ? fenced[1].trim() : trimmed;
+  const cleaned = candidate.replace(/,\s*([}\]])/g, '$1');
+
+  for (const attempt of [
+    cleaned,
+    /(\[[\s\S]*\])/.exec(cleaned)?.[1],
+    /(\{[\s\S]*\})/.exec(cleaned)?.[1],
+  ]) {
+    if (!attempt) continue;
+    try {
+      return JSON.parse(attempt);
+    } catch {
+      // try next candidate
+    }
+  }
+  return null;
+}
+
+/**
+ * Parses a fenced `depth-picker` JSON payload into a guaranteed 3-option spec.
+ */
+export function parseDepthPickerSpec(
+  raw: string,
+  locale: Locale = 'zh',
+  fallbackDefaultDepth: LearningDepth = 'medium',
+): DepthPickerSpec | null {
+  const parsed = parseTolerantJson(raw) as {
+    concept?: unknown;
+    defaultDepth?: unknown;
+    options?: unknown;
+  } | null;
+  if (!parsed || typeof parsed !== 'object') return null;
+
+  const concept =
+    typeof parsed.concept === 'string' && parsed.concept.trim()
+      ? parsed.concept.trim().slice(0, 120)
+      : '';
+
+  const defaultDepth: LearningDepth =
+    typeof parsed.defaultDepth === 'string' &&
+    VALID_LEARNING_DEPTHS.includes(parsed.defaultDepth as LearningDepth)
+      ? (parsed.defaultDepth as LearningDepth)
+      : fallbackDefaultDepth;
+
+  const byId = new Map<LearningDepth, DepthPickerOption>();
+  if (Array.isArray(parsed.options)) {
+    for (const item of parsed.options) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const rawId = typeof rec.id === 'string' ? rec.id.trim().toLowerCase() : '';
+      const mappedId: LearningDepth | null =
+        rawId === 'shallow' || rawId === 'easy' || rawId === 'light' || rawId === 'quick'
+          ? 'shallow'
+          : rawId === 'medium' || rawId === 'normal' || rawId === 'standard'
+            ? 'medium'
+            : rawId === 'deep' || rawId === 'hard' || rawId === 'advanced'
+              ? 'deep'
+              : null;
+      if (!mappedId) continue;
+      const meta = LEARNING_DEPTH_META[mappedId];
+      byId.set(mappedId, {
+        id: mappedId,
+        label:
+          typeof rec.label === 'string' && rec.label.trim()
+            ? rec.label.trim().slice(0, 40)
+            : meta.label[locale],
+        rounds:
+          typeof rec.rounds === 'string' && rec.rounds.trim()
+            ? rec.rounds.trim().slice(0, 32)
+            : meta.roundsText[locale],
+        focus:
+          typeof rec.focus === 'string' && rec.focus.trim()
+            ? rec.focus.trim().slice(0, 140)
+            : meta.summary[locale],
+      });
+    }
+  }
+
+  const options: DepthPickerOption[] = VALID_LEARNING_DEPTHS.map((id) => {
+    const existing = byId.get(id);
+    if (existing) return existing;
+    const meta = LEARNING_DEPTH_META[id];
+    return {
+      id,
+      label: meta.label[locale],
+      rounds: meta.roundsText[locale],
+      focus: meta.summary[locale],
+    };
+  });
+
+  return { concept, defaultDepth, options };
+}
+
+/**
+ * Parses a fenced `next-concepts` JSON payload into clickable follow-up concepts.
+ */
+export function parseNextConceptsSpec(
+  raw: string,
+  locale: Locale = 'zh',
+): NextConceptsSpec | null {
+  const parsed = parseTolerantJson(raw) as {
+    summary?: unknown;
+    concepts?: unknown;
+    items?: unknown;
+  } | null;
+  if (!parsed || typeof parsed !== 'object') return null;
+
+  const list = Array.isArray(parsed.concepts)
+    ? parsed.concepts
+    : Array.isArray(parsed.items)
+      ? parsed.items
+      : null;
+  if (!list) return null;
+
+  const seen = new Set<string>();
+  const concepts: NextConceptItem[] = [];
+
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const title = typeof rec.title === 'string' ? rec.title.trim().slice(0, 80) : '';
+    if (!title) continue;
+    const key = title.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const tag =
+      typeof rec.tag === 'string' && rec.tag.trim()
+        ? rec.tag.trim().slice(0, 24)
+        : locale === 'zh'
+          ? '关联概念'
+          : 'Related';
+    const reason =
+      typeof rec.reason === 'string' && rec.reason.trim()
+        ? rec.reason.trim().slice(0, 160)
+        : typeof rec.description === 'string' && rec.description.trim()
+          ? rec.description.trim().slice(0, 160)
+          : '';
+    const prompt =
+      typeof rec.prompt === 'string' && rec.prompt.trim()
+        ? rec.prompt.trim().slice(0, 280)
+        : locale === 'zh'
+          ? `我想学习一个聚焦概念：${title}。`
+          : `I want to learn one focused concept: ${title}.`;
+
+    concepts.push({ title, tag, reason, prompt });
+    if (concepts.length >= 4) break;
+  }
+
+  if (concepts.length === 0) return null;
+
+  const summary =
+    typeof parsed.summary === 'string' && parsed.summary.trim()
+      ? parsed.summary.trim().slice(0, 240)
+      : undefined;
+
+  return { summary, concepts };
 }

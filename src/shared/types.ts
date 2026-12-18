@@ -4,6 +4,67 @@ export type TutorMode = 'socratic' | 'direct';
 
 export type Locale = 'zh' | 'en';
 
+export type LearnerRolePreset =
+  | 'elementary'
+  | 'middle_high'
+  | 'university'
+  | 'career_switch'
+  | 'engineer'
+  | 'custom';
+
+export type TutorStylePreset =
+  | 'plain'
+  | 'concise'
+  | 'vivid'
+  | 'rigorous'
+  | 'custom';
+
+export type LearningDepth = 'shallow' | 'medium' | 'deep';
+
+export interface UserProfile {
+  learnerRole: LearnerRolePreset;
+  learnerBackground: string;
+  tutorStyle: TutorStylePreset;
+  tutorStyleNote: string;
+  defaultDepth: LearningDepth;
+  updatedAt: number;
+}
+
+export type UserProfileInput = Omit<UserProfile, 'updatedAt'>;
+
+export interface SuggestedTopicItem {
+  id: string;
+  tag: string;
+  title: string;
+  description: string;
+  prompt: string;
+}
+
+export interface DepthPickerOption {
+  id: LearningDepth;
+  label: string;
+  rounds: string;
+  focus: string;
+}
+
+export interface DepthPickerSpec {
+  concept: string;
+  defaultDepth: LearningDepth;
+  options: DepthPickerOption[];
+}
+
+export interface NextConceptItem {
+  title: string;
+  tag: string;
+  reason: string;
+  prompt: string;
+}
+
+export interface NextConceptsSpec {
+  summary?: string;
+  concepts: NextConceptItem[];
+}
+
 export interface LabSetupPlan {
   packages: string[];
   commands?: string[];
@@ -144,6 +205,8 @@ export interface SessionRecord {
   thinkingEnabled: boolean;
   remoteSessionId: string | null;
   tutorMode: TutorMode;
+  learningDepth: LearningDepth;
+  depthConfirmed: boolean;
   skillMap?: SkillMapSnapshot | null;
   createdAt: number;
   updatedAt: number;

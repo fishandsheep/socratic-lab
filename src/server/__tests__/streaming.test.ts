@@ -94,5 +94,20 @@ describe('Streaming text engine (Section 2, 6, 9 checks)', () => {
       stabilizeStreamingMarkdown('Setup:\n```lab-setup\n{"packages":["gi'),
       'Setup:',
     );
+
+    // 5. Replace unclosed depth-picker / next-concepts fences with loading skeletons and normalize glued fences
+    assert.equal(
+      stabilizeStreamingMarkdown('概览\n```depth-picker\n{"concept":"TLS'),
+      '概览\n```depth-picker-loading\n{}\n```',
+    );
+    assert.equal(
+      stabilizeStreamingMarkdown('总结\n```next-concepts\n{"concepts":[{"title":"A'),
+      '总结\n```next-concepts-loading\n{}\n```',
+    );
+    const closedDepth = stabilizeStreamingMarkdown(
+      '概览：```depth-picker {"concept":"TLS"}\n```请选择',
+    );
+    assert.ok(closedDepth.includes('```depth-picker\n{"concept":"TLS"}\n```'));
+    assert.ok(closedDepth.includes('请选择'));
   });
 });

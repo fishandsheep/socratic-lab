@@ -11,9 +11,12 @@
  */
 const HIDDEN_FENCE_LANGS = new Set(['lab-setup', 'skill-map']);
 const VISUAL_FENCE_LANGS = new Set(['visual', 'visual-diagram']);
+const CARD_FENCE_LANGS = new Set(['depth-picker', 'next-concepts']);
 const STRUCTURED_FENCE_LANGS = new Set([
   'visual',
   'visual-diagram',
+  'depth-picker',
+  'next-concepts',
   'lab-setup',
   'skill-map',
 ]);
@@ -119,13 +122,15 @@ export function normalizeMarkdownFences(raw: string): string {
         fenceLen = stdOpen[1].length;
         const rest = stdOpen[2].trim();
 
-        // Handle single-line visual payload starting right after ```visual on the same line
-        const inlineVisual = /^(visual(?:-diagram)?)\s+(\{[\s\S]*)$/.exec(rest);
-        if (inlineVisual) {
-          fenceLang = inlineVisual[1].toLowerCase();
+        // Handle single-line structured JSON payload starting right after opening fence on the same line
+        const inlineStructured = /^(visual(?:-diagram)?|depth-picker|next-concepts)\s+(\{[\s\S]*)$/.exec(
+          rest,
+        );
+        if (inlineStructured) {
+          fenceLang = inlineStructured[1].toLowerCase();
           inFence = true;
-          out.push(`${stdOpen[1]}${inlineVisual[1]}`);
-          queue.splice(idx + 1, 0, inlineVisual[2]);
+          out.push(`${stdOpen[1]}${inlineStructured[1]}`);
+          queue.splice(idx + 1, 0, inlineStructured[2]);
           continue;
         }
 
@@ -146,17 +151,22 @@ export function normalizeMarkdownFences(raw: string): string {
         continue;
       }
 
-      // 2b. Glued single-line visual block mid-line: `说明：```visual {"kind":...}`
-      const gluedInlineVisual = /^(.*\S)\s*(`{3,})\s*(visual(?:-diagram)?)\s+(\{[\s\S]*)$/.exec(
-        line,
-      );
-      if (gluedInlineVisual && isOutsideInlineCode(gluedInlineVisual[1])) {
-        out.push(gluedInlineVisual[1], '', `${gluedInlineVisual[2]}${gluedInlineVisual[3]}`);
+      // 2b. Glued single-line structured JSON block mid-line: `说明：```visual {"kind":...}`
+      const gluedInlineStructured =
+        /^(.*\S)\s*(`{3,})\s*(visual(?:-diagram)?|depth-picker|next-concepts)\s+(\{[\s\S]*)$/.exec(
+          line,
+        );
+      if (gluedInlineStructured && isOutsideInlineCode(gluedInlineStructured[1])) {
+        out.push(
+          gluedInlineStructured[1],
+          '',
+          `${gluedInlineStructured[2]}${gluedInlineStructured[3]}`,
+        );
         inFence = true;
         fenceChar = '`';
-        fenceLen = gluedInlineVisual[2].length;
-        fenceLang = gluedInlineVisual[3].toLowerCase();
-        queue.splice(idx + 1, 0, gluedInlineVisual[4]);
+        fenceLen = gluedInlineStructured[2].length;
+        fenceLang = gluedInlineStructured[3].toLowerCase();
+        queue.splice(idx + 1, 0, gluedInlineStructured[4]);
         continue;
       }
 
@@ -245,7 +255,9 @@ export function stabilizeStreamingMarkdown(raw: string): string {
   let inFence = false;
   let fenceHidden = false;
   let fenceVisual = false;
+  let fenceCardLang: string | null = null;
   let visualBuffer: string[] = [];
+  let cardBuffer: string[] = [];
   let fenceChar = '`';
   let fenceLen = 3;
   let fenceOpenIndex = -1;
@@ -268,10 +280,12 @@ export function stabilizeStreamingMarkdown(raw: string): string {
         const lang = (openMatch[2] || '').toLowerCase();
         fenceHidden = HIDDEN_FENCE_LANGS.has(lang);
         fenceVisual = VISUAL_FENCE_LANGS.has(lang);
+        fenceCardLang = CARD_FENCE_LANGS.has(lang) ? lang : null;
         visualBuffer = [];
+        cardBuffer = [];
         fenceOpenIndex = outLines.length;
         fenceBodyCompleteLines = 0;
-        if (!fenceHidden && !fenceVisual) {
+        if (!fenceHidden && !fenceVisual && !fenceCardLang) {
           outLines.push(line);
         }
         continue;
@@ -301,12 +315,17 @@ export function stabilizeStreamingMarkdown(raw: string): string {
         inFence = false;
         const wasHidden = fenceHidden;
         const wasVisual = fenceVisual;
+        const wasCardLang = fenceCardLang;
         fenceHidden = false;
         fenceVisual = false;
+        fenceCardLang = null;
         fenceOpenIndex = -1;
         if (wasVisual) {
           outLines.push('```visual', ...visualBuffer, '```');
           visualBuffer = [];
+        } else if (wasCardLang) {
+          outLines.push(`\`\`\`${wasCardLang}`, ...cardBuffer, '```');
+          cardBuffer = [];
         } else if (!wasHidden) {
           outLines.push(line);
         }
@@ -319,6 +338,11 @@ export function stabilizeStreamingMarkdown(raw: string): string {
 
       if (fenceVisual) {
         visualBuffer.push(line);
+        continue;
+      }
+
+      if (fenceCardLang) {
+        cardBuffer.push(line);
         continue;
       }
 
@@ -343,6 +367,11 @@ export function stabilizeStreamingMarkdown(raw: string): string {
       }),
       '```',
     );
+    return outLines.join('\n');
+  }
+
+  if (inFence && fenceCardLang) {
+    outLines.push(`\`\`\`${fenceCardLang}-loading`, '{}', '```');
     return outLines.join('\n');
   }
 

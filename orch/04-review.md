@@ -45,3 +45,41 @@
   - `hasFreshSandbox: true`（「新场景」按钮可见）
   - `selectedModel: 'gemini-4-neon-high'`（20 个模型准确选中后端默认模型）
   - `ERRORS: []`（控制台 0 报错）
+
+---
+
+# Review — Iteration 2（个性化苏格拉底学习闭环）— 2026-12-18
+
+- **审查基线**：`1faf506`（`feat: add interactive visual concept engine...`）
+- **规格来源**：[00-brief.md](./00-brief.md)（Iteration 2）与批准后的 `implementation_plan.md`；Standards 轴以 `README.md` 与 Fowler 代码坏味道基线为依据。
+- **审查方式**：并行启动 Standards 与 Spec 两个独立只读子代理，分轴汇总、全量分诊并按根因修复。
+
+## Standards 轴
+| # | 级别 | 发现 | 处置 | 根因修复说明 |
+| --- | --- | --- | --- | --- |
+| S2-1 | Hard Bug | `registry.ts` 主题 ID 清洗后非 ASCII 会变成 `---` 且未对 `id` 去重，可能导致 React key 冲突 | **已修复** | 清洗后剥离首尾 `-`、空值回退时间戳 ID 并新增 `seenIds` 去重；补充 pinning 单测 |
+| S2-2 | Hard Bug | `App.tsx` `handleSelectDepth` 缺少防重入锁与目标 `sessionId` 绑定，双击会触发 409 并污染 `draftInput` | **已修复** | 新增 `confirmingDepthRef` + `confirmingDepth` 禁用态，`sendMessageInternal` 支持 `targetSessionId` 与 `preserveDraftOnError` |
+| S2-3 | Hard Bug | `ProfileModal` 保存失败时错误仅渲染在底层 `errorBanner`，被弹窗遮挡 | **已修复** | 为 `ProfileModal` 增加 `error` 内联错误条并同步弹出 Toast |
+| S2-4 | Hard Bug | `exportNotes.ts` 清洗 `depth-picker`/`next-concepts` 未先调用 `normalizeMarkdownFences`，单行/粘连围栏会泄漏原始 JSON | **已修复** | 先调用 `normalizeMarkdownFences` 再清洗转换；补充 pinning 单测 |
+| S2-5 | Hard Bug | `DepthPickerCard.tsx` `defaultDepth || spec.defaultDepth` 导致 `spec.defaultDepth` 不可达 | **已修复** | 改为 `spec.defaultDepth`（解析器已回退 `defaultDepth`） |
+| S2-6 | Hard Bug | `TutorPane.tsx` 向下展开的深度菜单误用 `ui-popover-up` | **已修复** | 改为 `ui-popover-down` |
+| S2-7 | Hard Bug | `app.ts` `PATCH /sessions/:id` 用 `if (body.learningDepth && ...)` 放过了空字符串 `""` | **已修复** | 改为 `body.learningDepth !== undefined && !VALID_DEPTH_SET.has(...)` 返回 400；补充 pinning 单测 |
+| S2-8 | Standard Breach | `README.md` 规范要求元信息字号 `≥ 12px` 且动画遵循 `prefers-reduced-motion` | **已修复** | 全部新增/修改组件中的 `text-[10px]`/`text-[11px]` 升级为 `text-xs`；`CardLoadingSkeleton` 接入 `usePrefersReducedMotion()` |
+| S2-9 | Judgement Call | 跨文件重复定义 5 字段画像类型、重复 `STARTER_TOPICS.map`、重复 JSON 清洗逻辑 | **已修复** | 抽离共享 `UserProfileInput`、`mapStarterTopicsToItems` 与 `parseTolerantJson`；`socratic.ts` 文件拆分与 `markdownStabilizer.ts` 状态枚举重构留作后续低风险整理 |
+
+## Spec 轴
+| # | 类别 | 发现 | 处置 | 修复说明 |
+| --- | --- | --- | --- | --- |
+| P2-1 | Missing | `socratic.ts` Stage 0 阶段未同步输出 `depth` 指导，导致首轮排障问题跳过 Stage 0 时缺少深度/轮次约束 | **已修复** | `buildLearningContextLines` 在 `awaiting_concept_intro` 时同样注入 `depth` 完整指导；补充 pinning 单测 |
+| P2-2 | Bug / Scope | 欢迎页无活跃会话时渲染了顶栏深度下拉，与卡片默认深度产生潜在冲突 | **已修复** | 仅在 `session && activeTutorMode === 'socratic'` 时渲染顶栏深度切换，且 `default_depth` 与会话初始深度一致 |
+| P2-3 | Bug | `registry.ts` 用 `priorMessages.length > 0` 自动锁定 `depthConfirmed`，首轮失败重试会提前跳过破冰阶段 | **已修复** | 改为检测 `priorMessages.some(m => m.role === 'assistant')`；补充 pinning 单测 |
+| P2-4 | Bug | 移动端 `< lg` 顶栏与 `TutorPane` 顶栏同时显示「学习设置」按钮（重复） | **已修复** | `TutorPane` 桌面按钮增加 `hidden lg:inline-flex`，移动端仅显示 1 个入口 |
+| P2-5 | Bug | 点选主题卡、深度卡、关联概念卡时未跳过旧终端输出附带逻辑，可能把旧会话终端上下文带入新概念 | **已修复** | `sendMessageInternal` 增加 `skipTerminalContext: true` 并应用于以上三处入口 |
+
+## Verification Evidence（修复后全量复验）
+- **Typecheck & Build**：`tsc --noEmit`、`vite build`、`tsc -p tsconfig.server.json` 全部退出码 0（`index.js` 176.1 kB / gzip 52.0 kB）。
+- **Automated Tests**：`node --test --import tsx src/server/__tests__/*.test.ts` **28/28 全部通过**（含 4 项本轮新增功能测试 + 1 项 4 合 1 审查回归 pinning 测试）。
+- **Real Browser Verification（Chromium Headless，桌面 1280×800 + 移动 390×844）**：
+  - 桌面欢迎页：`visibleProfileBtns: 1`、`depthBtnOnWelcome: 0`、`hasTls: true`、`hasRefresh: true`
+  - 移动端欢迎页：`visibleProfileBtns: 1`（重复按钮已消除）
+  - 活跃会话页：`depthBtnInActiveSession: 1`、`hasDepthCard: true`、`hasNextConcepts: true`、`leaksRawJson: false`、`pageErrors: []`
