@@ -1,3 +1,4 @@
+import type { TutorId, TutorSelection } from '../shared/types.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Languages,
@@ -28,21 +29,22 @@ import type {
   SessionRecord,
   StreamEvent,
   SuggestedTopicItem,
-  TutorMode,
   UserProfile,
   UserProfileInput,
+  VoiceStatusResponse,
 } from '../shared/types.js';
 import {
   buildConceptFollowUpPrompt,
   buildDepthSelectionUserMessage,
   createDefaultUserProfile,
-  LEARNING_DEPTH_META,
   mapStarterTopicsToItems,
 } from '../shared/socratic.js';
 import { api, subscribeSessionEvents } from './api.js';
 import { getInitialLocale, MESSAGES, saveLocale } from './i18n.js';
 import { applyTheme, getInitialTheme, type ThemeMode } from './theme.js';
 import { buildMarkdownExport } from './utils/exportNotes.js';
+import { useMobilePanes } from './utils/useMobilePanes.js';
+import { useMobileVisualViewport } from './utils/mobileViewport.js';
 import { AuthGate } from './components/AuthGate.js';
 import { Sidebar } from './components/Sidebar.js';
 import {
@@ -116,9 +118,19 @@ function loadInitialLabWidth(sidebarOpen: boolean): number {
   return clampLabWidth(DEFAULT_LAB_WIDTH, sidebarOpen);
 }
 
+function replaceTranscriptTail(history: MessageRecord[], replacedId: string, message: MessageRecord) {
+  const index = history.findIndex(m => m.id === replacedId);
+  return index < 0 ? history : [...history.slice(0, index), message];
+}
+
 export function App() {
   const [locale, setLocale] = useState<Locale>(getInitialLocale);
   const t = MESSAGES[locale];
+  const {
+    isTouchMobile,
+    isKeyboardOpen: isMobileKeyboardOpen,
+    viewportHeight: mobileViewportHeight,
+  } = useMobileVisualViewport();
 
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
   const handleToggleTheme = useCallback(() => {
@@ -129,6 +141,7 @@ export function App() {
     });
   }, []);
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
+  const [voiceStatus, setVoiceStatus] = useState<VoiceStatusResponse | null>(null);
   const [agents, setAgents] = useState<AgentDescriptor[]>([]);
   const [probingAgentId, setProbingAgentId] = useState<AgentId | null>(null);
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
@@ -155,7 +168,6 @@ export function App() {
   const [pendingModelId, setPendingModelId] = useState<string | null>(null);
   const [pendingEffort, setPendingEffort] = useState<string | null>(null);
   const [pendingThinkingEnabled, setPendingThinkingEnabled] = useState<boolean>(true);
-  const [pendingTutorMode, setPendingTutorMode] = useState<TutorMode>('socratic');
   const [pendingLearningDepth, setPendingLearningDepth] = useState<LearningDepth>('medium');
 
   // Global learner profile & AI tutor persona + dynamic AI starter topics
@@ -187,7 +199,7 @@ export function App() {
 
   // Layout controls + collapsible desktop left sidebar & resizable right lab pane
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
-  const [mobileTab, setMobileTab] = useState<'tutor' | 'terminal'>('tutor');
+  const { mobile, mobileTab, setMobileTab, paneEvents } = useMobilePanes(mobileSidebarOpen);
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState<boolean>(
     loadInitialSidebarOpen,
   );
@@ -225,7 +237,6 @@ export function App() {
   const effectiveThinkingEnabled: boolean = activeSession
     ? activeSession.thinkingEnabled
     : pendingThinkingEnabled;
-  const effectiveTutorMode: TutorMode = activeSession?.tutorMode ?? pendingTutorMode;
   const effectiveLearningDepth: LearningDepth =
     activeSession?.learningDepth ?? pendingLearningDepth;
 
@@ -300,8 +311,8 @@ export function App() {
         repair = {
           diagnosis: initial.error || msg,
           impact: isZh
-            ? '右侧终端未能安装所需依赖，涉及这些工具的实操命令暂不可用；但左侧苏格拉底对话与其余内置命令仍可正常使用。'
-            : 'Required packages could not be installed in Practice Lab; commands using them will not run yet, while Socratic Q&A continues normally.',
+            ? '右侧终端未能安装所需依赖，涉及这些工具的实操命令暂不可用；但左侧导师对话与其余内置命令仍可正常使用。'
+            : 'Required packages could not be installed in Practice Lab; commands using them will not run yet, while tutoring continues normally.',
           suggestion: isZh
             ? '建议点击下方「重置终端磁盘」清空旧缓存后重试，或继续概念学习。'
             : 'Click "Reset Lab Disk" below to clear space and retry, or continue learning via Q&A.',
@@ -355,14 +366,17 @@ export function App() {
       setAuthStatus(auth);
       if (!auth.authenticated) return;
 
-      const [{ agents: agentList }, { sessions: sessionList }, { profile }] = await Promise.all([
-        api.listAgents(),
-        api.listSessions(),
-        api.getProfile().catch(() => ({ profile: createDefaultUserProfile() })),
-      ]);
+      const [{ agents: agentList }, { sessions: sessionList }, { profile }, voiceInfo] =
+        await Promise.all([
+          api.listAgents(),
+          api.listSessions(),
+          api.getProfile().catch(() => ({ profile: createDefaultUserProfile() })),
+          api.getVoiceStatus().catch(() => null),
+        ]);
       setAgents(agentList);
       setSessions(sessionList);
       setUserProfile(profile);
+      setVoiceStatus(voiceInfo);
       setPendingLearningDepth(profile.defaultDepth);
 
       const preferredAgent =
@@ -392,12 +406,12 @@ export function App() {
     };
   }, []);
 
-  // Pre-turn model & per-model effort discovery for the currently selected installed ACP agent
+  // Pre-turn model & per-model effort discovery for the currently selected installed agent
   useEffect(() => {
     if (!authStatus?.authenticated) return;
     const agentId = effectiveAgentId;
     const desc = agents.find((a) => a.id === agentId);
-    if (!desc || !desc.installed || desc.protocol !== 'acp') return;
+    if (!desc?.installed) return;
 
     const targetModelId = effectiveModelId ?? desc.defaultModelId ?? null;
     const needsInitialModels =
@@ -410,14 +424,32 @@ export function App() {
 
     if (needsInitialModels) probedAgentsRef.current.add(agentId);
     if (modelCacheKey) probedModelKeysRef.current.add(modelCacheKey);
+    probeModels(agentId, targetModelId);
+  }, [effectiveAgentId, effectiveModelId, agents, authStatus?.authenticated]);
+
+  function probeModels(agentId: AgentId, targetModelId: string | null, manual = false) {
     setProbingAgentId(agentId);
 
     void api
-      .probeAgent(agentId, targetModelId)
+      .probeAgent(agentId, targetModelId, manual)
       .then((res) => {
         setAgents((prev) =>
           prev.map((a) => (a.id === res.agent.id ? res.agent : a)),
         );
+        if (manual) {
+          if (activeSessionId) {
+            setSessionModels((prev) => {
+              const next = { ...prev };
+              delete next[activeSessionId];
+              return next;
+            });
+          }
+          for (const key of probedModelKeysRef.current) {
+            if (key.startsWith(agentId + ':')) probedModelKeysRef.current.delete(key);
+          }
+          const count = res.agent.models.length;
+          showToast(localeRef.current === 'zh' ? `已刷新，共 ${count} 个模型` : `Refreshed ${count} models`, 'success');
+        }
         const resolvedModelId = res.modelId ?? res.agent.defaultModelId ?? targetModelId;
         if (resolvedModelId) {
           const key = `${agentId}:${resolvedModelId}`;
@@ -432,12 +464,15 @@ export function App() {
         }
       })
       .catch(() => {
-        // Non-fatal: user can still send messages normally
+        if (manual || agentId === 'codex') {
+          showToast(localeRef.current === 'zh' ? '获取模型失败，请检查 CLI 登录状态后重试' : 'Could not load models. Check CLI login and retry.', 'error');
+        }
       })
       .finally(() => {
         setProbingAgentId((curr) => (curr === agentId ? null : curr));
       });
-  }, [effectiveAgentId, effectiveModelId, agents, authStatus?.authenticated]);
+  }
+
 
   // Desktop split-pane mouse drag resize + viewport clamp
   useEffect(() => {
@@ -518,6 +553,11 @@ export function App() {
           setAgentLiveStatus(ev.status);
           setAgentStatusDetail(ev.detail ?? null);
         } else if (ev.type === 'session_info') {
+          if (ev.activeTutorId) {
+            setSessions(prev => prev.map(s => s.id === activeSessionId ? {
+              ...s, activeTutorId: ev.activeTutorId!, tutorSelectionReason: ev.tutorSelectionReason,
+            } : s));
+          }
           if (ev.models && ev.models.length > 0) {
             setSessionModels((prev) => ({ ...prev, [activeSessionId]: ev.models! }));
           }
@@ -541,6 +581,11 @@ export function App() {
               ),
             );
           }
+        } else if (ev.type === 'history_edited') {
+          setMessages(prev => replaceTranscriptTail(prev, ev.replacedId, ev.message));
+          setSessions(prev => prev.map(s => s.id === activeSessionId ? ev.session : s));
+          setPendingApprovals([]);
+          setStreaming(null);
         } else if (ev.type === 'turn_start') {
           setStreaming({
             messageId: ev.messageId,
@@ -563,18 +608,8 @@ export function App() {
                   usage: null,
                 },
           );
-        } else if (ev.type === 'thinking_delta') {
-          setStreaming((prev) =>
-            prev
-              ? { ...prev, thinking: prev.thinking + ev.delta }
-              : {
-                  messageId: ev.messageId,
-                  content: '',
-                  thinking: ev.delta,
-                  toolCalls: [],
-                  usage: null,
-                },
-          );
+        // Thinking stays collapsed until turn_done supplies the saved trace.
+        // Avoid re-rendering the entire workbench for each hidden token.
         } else if (ev.type === 'tool_call') {
           setStreaming((prev) => {
             const base = prev ?? {
@@ -673,9 +708,9 @@ export function App() {
     if (activeSession) {
       setPendingAgentId(activeSession.agentId);
       setPendingModelId(activeSession.modelId);
-      setPendingEffort(activeSession.reasoningEffort);
+      setPendingEffort(activeSession.agentId === 'opencode' && activeSession.reasoningEffort === 'default'
+        ? null : activeSession.reasoningEffort);
       setPendingThinkingEnabled(activeSession.thinkingEnabled);
-      setPendingTutorMode(activeSession.tutorMode);
     }
     setPendingLearningDepth(userProfile.defaultDepth);
     setActiveSessionId(null);
@@ -728,7 +763,6 @@ export function App() {
       modelId: string | null;
       reasoningEffort: string | null;
       thinkingEnabled: boolean;
-      tutorMode: TutorMode;
     }>,
   ) {
     if (!activeSessionId) {
@@ -745,7 +779,6 @@ export function App() {
       if (patch.thinkingEnabled !== undefined) {
         setPendingThinkingEnabled(patch.thinkingEnabled);
       }
-      if (patch.tutorMode !== undefined) setPendingTutorMode(patch.tutorMode);
       return;
     }
     try {
@@ -760,6 +793,42 @@ export function App() {
     }
   }
 
+  const [pendingTutor, setPendingTutor] = useState<TutorSelection>('auto');
+  const [switchingTutor, setSwitchingTutor] = useState(false);
+
+  async function chooseTutor(tutorSelection: TutorSelection, prompt?: string) {
+    if (!activeSessionId) return setPendingTutor(tutorSelection);
+    const id = activeSessionId;
+    setSwitchingTutor(true);
+    try {
+      const { session } = await api.updateSession(id, { tutorSelection });
+      setSessions(prev => prev.map(s => s.id === id ? session : s));
+      if (prompt && activeSessionIdRef.current === id) {
+        await sendMessageInternal(prompt, null, { targetSessionId: id, skipTerminalContext: true, preserveDraftOnError: true });
+      }
+    } catch (error) {
+      setErrorBanner(String(error));
+    } finally {
+      setSwitchingTutor(false);
+    }
+  }
+
+  async function editMessage(messageId: string, lastId: string, content: string) {
+    const id = activeSessionId;
+    if (!id) return;
+    const result = await api.sendMessage(id, content, {
+      edit: { messageId, lastId },
+      locale: localeRef.current,
+      labEnv: terminalRef.current?.getEnvironment() ?? labEnv,
+    });
+    if (activeSessionIdRef.current !== id) return;
+    setMessages(prev => replaceTranscriptTail(prev, messageId, result.userMessage));
+    setSessions(prev => prev.map(s =>
+      s.id === id && s.updatedAt < result.session.updatedAt ? result.session : s,
+    ));
+    setErrorBanner(null);
+  }
+
   const sendMessageInternal = useCallback(
     async (
       rawText: string,
@@ -767,6 +836,7 @@ export function App() {
       options?: {
         title?: string;
         topic?: string;
+        recommendedTutor?: TutorId;
         isConceptEntry?: boolean;
         forceNewSession?: boolean;
         targetSessionId?: string | null;
@@ -813,10 +883,12 @@ export function App() {
             modelId: effectiveModelId,
             reasoningEffort: effectiveReasoningEffort,
             thinkingEnabled: effectiveThinkingEnabled,
-            tutorMode: effectiveTutorMode,
+            tutorSelection: options?.forceNewSession ? 'auto' : pendingTutor,
+            recommendedTutor: options?.recommendedTutor,
             learningDepth: options?.learningDepth ?? effectiveLearningDepth,
-            depthConfirmed: false,
+            depthConfirmed: true,
           });
+          setPendingTutor('auto');
           sid = created.id;
           activeSessionIdRef.current = created.id;
           setMessages([]);
@@ -852,6 +924,7 @@ export function App() {
       }
     },
     [
+      pendingTutor,
       attachedTerminalOutput,
       autoAttachTerminal,
       effectiveAgentId,
@@ -859,13 +932,13 @@ export function App() {
       effectiveModelId,
       effectiveReasoningEffort,
       effectiveThinkingEnabled,
-      effectiveTutorMode,
       labEnv,
     ],
   );
 
-  function handlePickStarterTopic(topic: { title: string; prompt: string }) {
+  function handlePickStarterTopic(topic: { recommendedTutor?: TutorId; title: string; prompt: string }) {
     void sendMessageInternal(topic.prompt, null, {
+      recommendedTutor: topic.recommendedTutor,
       title: topic.title,
       topic: topic.title,
       isConceptEntry: true,
@@ -880,8 +953,13 @@ export function App() {
     try {
       const { profile } = await api.updateProfile(patch);
       setUserProfile(profile);
-      if (!activeSessionIdRef.current) {
-        setPendingLearningDepth(profile.defaultDepth);
+      setPendingLearningDepth(profile.defaultDepth);
+      if (activeSessionId && patch.defaultDepth && patch.defaultDepth !== effectiveLearningDepth) {
+        const { session } = await api.updateSession(activeSessionId, {
+          learningDepth: patch.defaultDepth,
+          depthConfirmed: true,
+        });
+        setSessions((prev) => prev.map((s) => (s.id === session.id ? session : s)));
       }
       setProfileModalOpen(false);
       showToast(MESSAGES[localeRef.current].profileSavedToast, 'success');
@@ -891,27 +969,6 @@ export function App() {
       showToast(msg, 'error');
     } finally {
       setSavingProfile(false);
-    }
-  }
-
-  async function handleChangeLearningDepth(depth: LearningDepth) {
-    if (!activeSessionId) {
-      setPendingLearningDepth(depth);
-      return;
-    }
-    try {
-      const { session } = await api.updateSession(activeSessionId, {
-        learningDepth: depth,
-      });
-      setSessions((prev) => prev.map((s) => (s.id === session.id ? session : s)));
-      showToast(
-        MESSAGES[localeRef.current].depthChangedToast(
-          LEARNING_DEPTH_META[depth].label[localeRef.current],
-        ),
-        'success',
-      );
-    } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : 'Failed to update learning depth');
     }
   }
 
@@ -1122,8 +1179,8 @@ export function App() {
       const finalQuestion =
         question ||
         (localeRef.current === 'zh'
-          ? '请结合我刚刚在 Linux 终端里运行的命令和输出，用苏格拉底方式引导我分析。'
-          : 'Please review what I just ran in the Linux terminal and ask me a Socratic follow-up.');
+          ? '请结合我刚刚在 Linux 终端里运行的命令和输出，帮我理解实验结果。'
+          : 'Please review what I just ran in the Linux terminal and help me understand the result.');
       void sendMessageInternal(finalQuestion, terminalOutput);
     },
     [sendMessageInternal],
@@ -1155,7 +1212,7 @@ export function App() {
 
   const currentAgentDesc = agents.find((a) => a.id === effectiveAgentId);
   const availableModels =
-    (activeSessionId ? sessionModels[activeSessionId] : undefined) ??
+    (activeSessionId && effectiveAgentId !== 'codex' ? sessionModels[activeSessionId] : undefined) ??
     currentAgentDesc?.models ??
     [];
   const resolvedModelIdForEfforts =
@@ -1226,8 +1283,14 @@ export function App() {
         </div>
       </div>
 
+      <div className="flex h-6 shrink-0 items-center justify-center bg-[var(--bg-pane)] text-xs text-[var(--ink-secondary)] select-none lg:hidden">
+        {mobileTab === 'tutor'
+          ? (locale === 'zh' ? '← 左滑打开终端' : '← Swipe left for Lab')
+          : (locale === 'zh' ? '右滑返回导师 →' : 'Swipe right for Tutor →')}
+      </div>
+
       {/* Main 3-Pane Body */}
-      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+      <div {...paneEvents} data-pane={mobileTab} className="relative flex min-h-0 flex-1 overflow-clip">
         {/* Smoothly Collapsible Desktop Sidebar */}
         <div
           aria-hidden={!desktopSidebarOpen}
@@ -1286,11 +1349,13 @@ export function App() {
 
         {/* Center Tutor Pane */}
         <div
-          className={`relative min-h-0 min-w-0 flex-1 flex-col ${
-            mobileTab === 'tutor' ? 'flex' : 'hidden lg:flex'
-          }`}
+          inert={mobile && mobileTab !== 'tutor'}
+          className="mobile-pane relative flex min-h-0 min-w-0 flex-1 flex-col"
         >
           <TutorPane
+            pendingTutor={pendingTutor}
+            switchingTutor={switchingTutor}
+            onChooseTutor={chooseTutor}
             locale={locale}
             onToggleLocale={handleToggleLocale}
             theme={theme}
@@ -1300,7 +1365,6 @@ export function App() {
             activeModelId={effectiveModelId}
             activeReasoningEffort={effectiveReasoningEffort}
             activeThinkingEnabled={effectiveThinkingEnabled}
-            activeTutorMode={effectiveTutorMode}
             activeLearningDepth={effectiveLearningDepth}
             confirmingDepth={confirmingDepth}
             aiTopics={aiTopicsByLocale[locale] ?? null}
@@ -1312,6 +1376,7 @@ export function App() {
             agents={agents}
             availableModels={availableModels}
             availableEfforts={availableEfforts}
+            onRefreshModels={() => probeModels(effectiveAgentId, effectiveModelId ?? null, true)}
             probingModels={probingAgentId === effectiveAgentId}
             agentLiveStatus={agentLiveStatus}
             agentStatusDetail={agentStatusDetail}
@@ -1349,10 +1414,6 @@ export function App() {
                 thinkingEnabled: !effectiveThinkingEnabled,
               })
             }
-            onChangeTutorMode={(tutorMode) =>
-              void handleUpdatePreferences({ tutorMode })
-            }
-            onChangeLearningDepth={(depth) => void handleChangeLearningDepth(depth)}
             onOpenProfileModal={() => {
               setProfileError(null);
               setProfileModalOpen(true);
@@ -1363,6 +1424,7 @@ export function App() {
             onSelectDepth={(depth) => void handleSelectDepth(depth)}
             onStartConceptSession={handleStartConceptSession}
             onSendMessage={(text) => void sendMessageInternal(text)}
+            onEditMessage={editMessage}
             onRetryLastTurn={handleRetryLastTurn}
             onStreamingSettled={handleStreamingSettled}
             onPickStarterTopic={handlePickStarterTopic}
@@ -1381,6 +1443,11 @@ export function App() {
             onToggleDesktopSidebar={handleToggleDesktopSidebar}
             desktopLabOpen={desktopLabOpen}
             onToggleDesktopLab={() => setDesktopLabOpen((v) => !v)}
+            isTouchMobile={isTouchMobile}
+            isMobileKeyboardOpen={isMobileKeyboardOpen}
+            mobileViewportHeight={mobileViewportHeight}
+            voiceStatus={voiceStatus}
+            onVoiceStatusChange={setVoiceStatus}
           />
         </div>
 
@@ -1406,15 +1473,14 @@ export function App() {
         {/* Right Unkernel Practice Lab */}
         <div
           style={desktopLabOpen ? { ['--lab-w' as string]: `${desktopLabWidth}px` } : undefined}
-          className={`min-h-0 ${
-            mobileTab === 'terminal' ? 'flex w-full flex-1' : 'hidden'
-          } ${desktopLabOpen ? 'lg:flex lg:w-[var(--lab-w)] lg:flex-none' : 'lg:hidden'}`}
+          inert={mobile && mobileTab !== 'terminal'}
+          className={`mobile-pane mobile-lab flex min-h-0 min-w-0 ${desktopLabOpen ? 'lg:flex lg:w-[var(--lab-w)] lg:flex-none' : 'lg:hidden'}`}
         >
           <TerminalLab
             ref={terminalRef}
             locale={locale}
             sessionId={activeSessionId}
-            visible={mobileTab === 'terminal' || desktopLabOpen}
+            visible={mobile ? mobileTab === 'terminal' : desktopLabOpen}
             onShareOutput={handleShareTerminalOutput}
             onGuestAskTutor={handleGuestAskTutor}
             onEnvironmentChange={setLabEnv}
@@ -1439,6 +1505,7 @@ export function App() {
         open={profileModalOpen}
         locale={locale}
         profile={userProfile}
+        learningDepth={effectiveLearningDepth}
         saving={savingProfile}
         error={profileError}
         onClose={() => {

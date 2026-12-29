@@ -1,23 +1,13 @@
 export type AgentId = 'antigravity' | 'opencode' | 'codex';
 
-export type TutorMode = 'socratic' | 'direct';
+export type TutorId = 'socrates' | 'feynman';
+export type TutorSelection = TutorId | 'auto';
+export type TutorMode = 'socratic';
 
 export type Locale = 'zh' | 'en';
 
-export type LearnerRolePreset =
-  | 'elementary'
-  | 'middle_high'
-  | 'university'
-  | 'career_switch'
-  | 'engineer'
-  | 'custom';
-
-export type TutorStylePreset =
-  | 'plain'
-  | 'concise'
-  | 'vivid'
-  | 'rigorous'
-  | 'custom';
+export type LearnerRolePreset = 'career_switch' | 'engineer';
+export type TutorStylePreset = 'concise' | 'vivid';
 
 export type LearningDepth = 'shallow' | 'medium' | 'deep';
 
@@ -30,9 +20,10 @@ export interface UserProfile {
   updatedAt: number;
 }
 
-export type UserProfileInput = Omit<UserProfile, 'updatedAt'>;
+export type UserProfileInput = Pick<UserProfile, 'learnerRole' | 'tutorStyle'> & { defaultDepth?: LearningDepth };
 
 export interface SuggestedTopicItem {
+  recommendedTutor?: TutorId;
   id: string;
   tag: string;
   title: string;
@@ -187,6 +178,7 @@ export interface SkillMapSnapshot {
 }
 
 export interface ActiveTurnSnapshot {
+  tutorId?: TutorId;
   messageId: string;
   content: string;
   thinking: string;
@@ -205,6 +197,9 @@ export interface SessionRecord {
   thinkingEnabled: boolean;
   remoteSessionId: string | null;
   tutorMode: TutorMode;
+  tutorSelection: TutorSelection;
+  activeTutorId: TutorId | null;
+  tutorSelectionReason?: string | null;
   learningDepth: LearningDepth;
   depthConfirmed: boolean;
   skillMap?: SkillMapSnapshot | null;
@@ -213,6 +208,7 @@ export interface SessionRecord {
 }
 
 export interface MessageRecord {
+  tutorId?: TutorId;
   id: string;
   sessionId: string;
   role: 'user' | 'assistant' | 'system';
@@ -225,10 +221,13 @@ export interface MessageRecord {
 }
 
 export type StreamEvent =
+  | { type: 'history_edited'; replacedId: string; message: MessageRecord; session: SessionRecord }
   | { type: 'connected'; sessionId: string; agentId: AgentId; status: AgentStatusState }
   | { type: 'status'; status: AgentStatusState; detail?: string }
   | {
       type: 'session_info';
+      activeTutorId?: TutorId;
+      tutorSelectionReason?: string;
       title?: string;
       remoteSessionId?: string;
       models?: AgentModelOption[];
@@ -236,7 +235,7 @@ export type StreamEvent =
       effortOptions?: AgentEffortOption[];
       currentEffort?: string;
     }
-  | { type: 'turn_start'; messageId: string }
+  | { type: 'turn_start'; tutorId?: TutorId; messageId: string }
   | { type: 'turn_snapshot'; snapshot: ActiveTurnSnapshot }
   | { type: 'thinking_delta'; messageId: string; delta: string }
   | { type: 'text_delta'; messageId: string; delta: string }
@@ -254,4 +253,28 @@ export interface AuthStatusResponse {
   authRequired: boolean;
   isLoopback: boolean;
   remoteAccessNote: string;
+}
+
+export type VoiceCloudProvider = 'siliconflow' | 'groq' | 'custom';
+
+export interface VoiceStatusResponse {
+  cloudConfigured: boolean;
+  provider: VoiceCloudProvider | null;
+  providerLabel: string | null;
+  model: string | null;
+  apiUrl?: string | null;
+  source?: 'ui' | 'env' | null;
+}
+
+export interface VoiceConfigInput {
+  provider: VoiceCloudProvider;
+  apiKey: string;
+  model?: string | null;
+  apiUrl?: string | null;
+}
+
+export interface VoiceTranscribeResponse {
+  text: string;
+  provider: VoiceCloudProvider;
+  model: string;
 }

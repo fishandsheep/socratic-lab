@@ -37,9 +37,11 @@ import yaml from 'highlight.js/lib/languages/yaml';
 import { Check, Compass, Copy, Gauge, GitBranch, Loader2, Play } from 'lucide-react';
 import type { LearningDepth, Locale, NextConceptItem } from '../../shared/types.js';
 import { MESSAGES } from '../i18n.js';
+import { parseSkillMapCodeBlock } from '../../shared/socratic.js';
 import { showToast } from './ToastHost.js';
 import { DepthPickerCard } from './DepthPickerCard.js';
 import { NextConceptsCard } from './NextConceptsCard.js';
+import { SkillProgressCard } from './SkillProgressCard.js';
 
 const LazyVisualDiagramCard = lazy(() => import('./visual/VisualDiagramCard.js'));
 import { BLUR_IN_CONFIG, SURFACE_UNITS } from '../streaming/config.js';
@@ -111,6 +113,15 @@ interface MarkdownMessageProps {
   onSettled?: () => void;
 }
 
+const SKILL_MAP_CODE_LANGS = new Set([
+  '',
+  'text',
+  'txt',
+  'plaintext',
+  'progress',
+  'skill-map',
+]);
+
 const RUNNABLE_LANGS = new Set([
   'sh',
   'bash',
@@ -179,7 +190,7 @@ function CodeBlock({
   }
 
   return (
-    <div className="my-3 overflow-hidden rounded-xl bg-[var(--bg-code)]">
+    <div className="my-3 w-full max-w-full overflow-hidden rounded-xl bg-[var(--bg-code)]">
       <div className="flex items-center justify-between border-b border-[var(--hairline)] bg-[var(--bg-surface)]/80 px-3.5 py-1.5 text-xs text-[var(--ink-muted)]">
         <span className="tabular-nums-mono uppercase tracking-wider text-[var(--ink-secondary)]">
           {lang || 'text'}
@@ -377,6 +388,13 @@ function MdBlockquote({ children }: ComponentPropsWithoutRef<'blockquote'>) {
   const ctx = useContext(MarkdownRenderContext);
   return <blockquote>{ctx?.streaming ? wrapTextNodes(children, ctx) : children}</blockquote>;
 }
+function MdTable({ children, ...props }: ComponentPropsWithoutRef<'table'>) {
+  return (
+    <div className="my-3 w-full max-w-full overflow-x-auto rounded-xl border border-[var(--hairline)] bg-[var(--bg-surface)]/35">
+      <table {...props}>{children}</table>
+    </div>
+  );
+}
 function MdTd({ children }: ComponentPropsWithoutRef<'td'>) {
   const ctx = useContext(MarkdownRenderContext);
   return <td>{ctx?.streaming ? wrapTextNodes(children, ctx) : children}</td>;
@@ -451,6 +469,12 @@ function MdCode({ className, children, ...props }: ComponentPropsWithoutRef<'cod
       />
     );
   }
+  if (SKILL_MAP_CODE_LANGS.has(lang)) {
+    const skillSnapshot = parseSkillMapCodeBlock(rawCode, locale);
+    if (skillSnapshot) {
+      return <SkillProgressCard snapshot={skillSnapshot} locale={locale} />;
+    }
+  }
 
   const codeIdx = ctx ? ctx.cursor.codeBlocks++ : 0;
   return (
@@ -476,6 +500,7 @@ const STABLE_MD_COMPONENTS: Components = {
   h2: MdH2,
   h3: MdH3,
   blockquote: MdBlockquote,
+  table: MdTable,
   td: MdTd,
   th: MdTh,
   pre: MdPre,
@@ -529,7 +554,7 @@ function SettledMarkdown({
 
   return (
     <MarkdownRenderContext.Provider value={ctx}>
-      <div className="socratic-md break-words">
+      <div className="socratic-md min-w-0 max-w-full break-words">
         <ReactMarkdown
           remarkPlugins={REMARK_PLUGINS}
           rehypePlugins={REHYPE_PLUGINS}
@@ -658,7 +683,7 @@ function StreamingMarkdown({
 
   return (
     <MarkdownRenderContext.Provider value={ctx}>
-      <div className="socratic-md break-words">
+      <div className="socratic-md min-w-0 max-w-full break-words">
         <ReactMarkdown
           remarkPlugins={REMARK_PLUGINS}
           rehypePlugins={REHYPE_PLUGINS}

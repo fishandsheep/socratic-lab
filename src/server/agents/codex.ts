@@ -14,6 +14,21 @@ import type {
   StartAgentSessionResult,
 } from './types.js';
 
+interface CodexModel {
+  id: string;
+  model?: string;
+  displayName?: string;
+  isDefault?: boolean;
+  hidden?: boolean;
+  supportedReasoningEfforts?: { reasoningEffort: string }[];
+  defaultReasoningEffort?: string;
+}
+
+interface CodexModelPage {
+  data: CodexModel[];
+  nextCursor?: string | null;
+}
+
 interface CodexTurnContext {
   emit: (event: AdapterTurnEvent) => void;
   requestApproval: (input: PendingApprovalInput) => Promise<string>;
@@ -31,8 +46,6 @@ interface CodexTurnContext {
  *   <- item/agentMessage/delta, item/reasoning/textDelta, item/started, item/completed, turn/completed
  *   <- item/commandExecution/requestApproval, item/fileChange/requestApproval (server -> client request)
  *
- * NOTE: Verified via protocol unit tests; not verified against a live `codex` binary on this host
- * because `codex` is not installed in the current environment.
  */
 export class CodexAppServerAdapter implements AgentAdapter {
   readonly id = 'codex' as const;
@@ -63,36 +76,59 @@ export class CodexAppServerAdapter implements AgentAdapter {
       installed,
       verifiedOnHost: false,
       status: state,
-      models: [
-        {
-          id: 'gpt-5.3-codex',
-          name: 'OpenAI / GPT-5.3 Codex',
-          providerId: 'openai',
-          providerName: 'OpenAI',
-          displayName: 'GPT-5.3 Codex',
-        },
-        {
-          id: 'o4-mini',
-          name: 'OpenAI / o4-mini',
-          providerId: 'openai',
-          providerName: 'OpenAI',
-          displayName: 'o4-mini',
-        },
-      ],
-      defaultModelId: 'gpt-5.3-codex',
-      effortOptions: [
-        { id: 'low', name: 'Low' },
-        { id: 'medium', name: 'Medium' },
-        { id: 'high', name: 'High' },
-      ],
-      defaultEffort: 'medium',
+      models: this.catalog.map(({ id, displayName }) => ({
+        id, name: displayName || id, displayName: displayName || id,
+        providerId: 'openai', providerName: 'OpenAI',
+      })),
+      defaultModelId: this.catalog.find((m) => m.isDefault)?.id ?? this.catalog[0]?.id,
+      ...this.effortsFor(),
       notes: installed
         ? 'Uses `codex app-server` JSON-RPC protocol.'
         : 'Codex CLI (`codex`) is not installed on this machine. Install `@openai/codex` and sign in to enable.',
     };
   }
 
-  private async ensureConnected(cwd: string): Promise<StdioJsonRpcClient> {
+  private catalog: CodexModel[] = [];
+  private connecting?: Promise<StdioJsonRpcClient>;
+
+  private effortsFor(modelId?: string | null) {
+    const model = this.catalog.find((m) => m.id === modelId)
+      ?? this.catalog.find((m) => m.isDefault) ?? this.catalog[0];
+    return {
+      effortOptions: model?.supportedReasoningEfforts?.map(({ reasoningEffort: id }) => ({
+        id, name: id.charAt(0).toUpperCase() + id.slice(1),
+      })) ?? [],
+      defaultEffort: model?.defaultReasoningEffort,
+    };
+  }
+
+  async probeModels(cwd: string, modelId?: string | null) {
+    const client = await this.ensureConnected(cwd);
+    const models = new Map<string, CodexModel>();
+    const seen = new Set<string>();
+    let cursor: string | undefined;
+    do {
+      const page: CodexModelPage = await client.request('model/list', { cursor, limit: 100 }, 15000);
+      for (const model of page.data) {
+        const id = model.model || model.id;
+        if (id && !model.hidden) models.set(id, { ...model, id });
+      }
+      cursor = page.nextCursor || undefined;
+      if (cursor && seen.has(cursor)) throw new Error('Codex repeated a model list cursor');
+      if (cursor) seen.add(cursor);
+    } while (cursor);
+    if (!models.size) throw new Error('Codex returned no available models');
+    this.catalog = [...models.values()];
+    return { ...await this.describe(), ...this.effortsFor(modelId) };
+  }
+
+  private ensureConnected(cwd: string) {
+    return this.connecting ??= this.connect(cwd).finally(() => {
+      this.connecting = undefined;
+    });
+  }
+
+  private async connect(cwd: string): Promise<StdioJsonRpcClient> {
     if (this.client?.isAlive && this.initialized) {
       return this.client;
     }

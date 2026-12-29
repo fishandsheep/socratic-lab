@@ -49,6 +49,7 @@ export interface AgentAdapter {
   probeModels?(
     cwd: string,
     modelId?: string | null,
+    forceRefresh?: boolean,
   ): Promise<{
     models: AgentModelOption[];
     defaultModelId?: string;

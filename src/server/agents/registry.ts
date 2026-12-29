@@ -1,3 +1,4 @@
+import { recommendTutor } from '../../shared/tutors/selection.js';
 import { randomUUID } from 'node:crypto';
 import type {
   ActiveTurnSnapshot,
@@ -12,7 +13,7 @@ import type {
   StreamEvent,
   SuggestedTopicItem,
   ToolCallRecord,
-  TutorMode,
+  TutorSelection,
   UsageInfo,
 } from '../../shared/types.js';
 import {
@@ -50,7 +51,7 @@ export class AgentOrchestrator {
   private readonly subscribers = new Map<string, Set<StreamSubscriber>>();
   private readonly pendingApprovals = new Map<string, PendingApprovalEntry>();
   private readonly activeTurns = new Map<string, LiveTurnState>();
-  private readonly primedRemoteModes = new Map<string, TutorMode>();
+  private readonly primedRemoteModes = new Map<string, TutorSelection>();
   private readonly store: LearningStore;
   private readonly workspaceCwd: string;
 
@@ -306,12 +307,12 @@ export class AgentOrchestrator {
         focusDomain
           ? `- REQUIRED focus domain / keyword: "${focusDomain}" — all 8 concepts should revolve around this area while remaining atomic and distinct.`
           : '- Cover varied computer science, systems, programming, networking, database, security, or AI engineering concepts.',
-        `- Tailor difficulty and framing to the learner profile: ${roleMeta ? `${roleMeta.label[input.locale]} (${roleMeta.promptDirective})` : profile.learnerRole}${profile.learnerBackground ? `; learner background: ${profile.learnerBackground}` : ''}.`,
+        `- Tailor difficulty and framing to the learner profile: ${roleMeta ? `${roleMeta.label[input.locale]} (${roleMeta.promptDirective})` : profile.learnerRole}.`,
         excludeList.length > 0
           ? `- Do NOT repeat or closely duplicate any of these already-shown or learned topics: ${excludeList.join(' | ')}`
           : '',
         '- Output ONLY a valid JSON array of 8 objects with this exact schema (no markdown commentary outside JSON):',
-        '[{"id":"slug-id","tag":"简短分类","title":"聚焦概念标题","description":"一句话说明聚焦点与收获（<=36字）","prompt":"我想学习一个聚焦概念：..."}]',
+        '[{"recommendedTutor":"socrates or feynman","id":"slug-id","tag":"简短分类","title":"聚焦概念标题","description":"一句话说明聚焦点与收获（<=36字）","prompt":"我想学习一个聚焦概念：..."}]',
       ]
         .filter(Boolean)
         .join('\n');
@@ -400,7 +401,9 @@ export class AgentOrchestrator {
             ? `我想学习一个聚焦概念：${title}。`
             : `I want to learn one focused concept: ${title}.`;
 
-      out.push({ id, tag, title, description, prompt });
+      const recommendedTutor = rec.recommendedTutor === 'socrates' || rec.recommendedTutor === 'feynman'
+        ? rec.recommendedTutor : undefined;
+      out.push({ id, tag, title, description, prompt, recommendedTutor });
       if (out.length >= 8) break;
     }
 
@@ -424,6 +427,7 @@ export class AgentOrchestrator {
   async probeAgent(
     id: AgentId,
     modelId?: string | null,
+    forceRefresh = false,
   ): Promise<{
     agent: AgentDescriptor;
     modelId?: string | null;
@@ -438,7 +442,7 @@ export class AgentOrchestrator {
         }
       | undefined;
     if (adapter.probeModels) {
-      probed = await adapter.probeModels(this.workspaceCwd, modelId);
+      probed = await adapter.probeModels(this.workspaceCwd, modelId, forceRefresh);
     }
     const agent = await adapter.describe();
     return {
@@ -453,6 +457,7 @@ export class AgentOrchestrator {
     const state = this.activeTurns.get(sessionId);
     if (!state) return null;
     return {
+      tutorId: this.store.getSession(sessionId)?.activeTutorId ?? undefined,
       messageId: state.messageId,
       content: state.content,
       thinking: state.thinking,
@@ -552,6 +557,7 @@ export class AgentOrchestrator {
   }
 
   async sendUserMessage(input: {
+    edit?: { messageId: string; lastId: string };
     sessionId: string;
     content: string;
     terminalContext?: string | null;
@@ -567,12 +573,24 @@ export class AgentOrchestrator {
       throw new Error('An agent turn is already running for this session.');
     }
 
-    const priorMessages = this.store.listMessages(session.id);
+    let priorMessages = this.store.listMessages(session.id);
+    if (input.edit) {
+      const index = priorMessages.findIndex(m => m.id === input.edit!.messageId && m.role === 'user');
+      if (index < 0) throw new Error('User message not found');
+      if (priorMessages.at(-1)?.id !== input.edit.lastId) throw new Error('Conversation changed');
+      priorMessages = priorMessages.slice(0, index);
+    }
+    if (!session.activeTutorId && !input.edit) {
+      const activeTutorId = recommendTutor(input.content, this.store.getUserProfile().learnerRole);
+      const choice = { activeTutorId, tutorSelectionReason: 'intent' };
+      this.store.updateSession(session.id, choice);
+      this.emit(session.id, { type: 'session_info', ...choice });
+    }
     const hasPriorAssistantReply = priorMessages.some((m) => m.role === 'assistant');
 
     // Auto-title session from the first user prompt if still default
     if (
-      priorMessages.length === 0 &&
+      !input.edit && priorMessages.length === 0 &&
       (session.title === 'New Learning Session' || !session.topic)
     ) {
       const compactTitle = input.content.trim().replace(/\s+/g, ' ').slice(0, 64);
@@ -580,17 +598,31 @@ export class AgentOrchestrator {
         title: compactTitle || session.title,
         topic: session.topic || compactTitle,
       });
-    } else if (hasPriorAssistantReply && !session.depthConfirmed) {
+    } else if (!input.edit && hasPriorAssistantReply && !session.depthConfirmed) {
       // Learner replied after an assistant turn (either via depth card or directly) -> lock in depth
       this.store.updateSession(session.id, { depthConfirmed: true });
     }
 
-    const userMessage = this.store.addMessage({
-      sessionId: session.id,
-      role: 'user',
-      content: input.content.trim(),
-      terminalContext: input.terminalContext ?? null,
-    });
+    let userMessage: MessageRecord;
+    if (input.edit) {
+      let skillMap = null;
+      for (let i = priorMessages.length - 1; i >= 0 && !skillMap; i--) {
+        const m = priorMessages[i];
+        if (m.role === 'assistant') skillMap = parseSkillMapFromMarkdown(m.content, input.locale);
+      }
+      const tutor = session.tutorSelection === 'auto' && !priorMessages.length
+        ? recommendTutor(input.content, this.store.getUserProfile().learnerRole) : undefined;
+      userMessage = this.store.replaceUserTurn(session.id, input.edit, input.content.trim(), skillMap, tutor);
+      this.emit(session.id, {
+        type: 'history_edited', replacedId: input.edit.messageId, message: userMessage,
+        session: this.store.getSession(session.id)!,
+      });
+    } else {
+      userMessage = this.store.addMessage({
+        sessionId: session.id, role: 'user', content: input.content.trim(),
+        terminalContext: input.terminalContext ?? null,
+      });
+    }
 
     const assistantMessageId = randomUUID();
     this.activeTurns.set(session.id, {
@@ -605,8 +637,8 @@ export class AgentOrchestrator {
     // Run turn asynchronously so POST returns quickly while SSE streams live events
     void this.runTurnAsync({
       sessionId: session.id,
-      userText: input.content.trim(),
-      terminalContext: input.terminalContext ?? null,
+      userText: userMessage.content,
+      terminalContext: userMessage.terminalContext ?? null,
       labEnv: input.labEnv ?? null,
       locale: input.locale ?? 'zh',
       isConceptEntry: Boolean(input.isConceptEntry),
@@ -638,7 +670,9 @@ export class AgentOrchestrator {
     const adapter = this.getAdapter(session.agentId);
 
     this.emit(sessionId, { type: 'status', status: 'busy', detail: liveState.statusDetail ?? undefined });
-    this.emit(sessionId, { type: 'turn_start', messageId: assistantMessageId });
+    const tutorId = session.activeTutorId ?? 'socrates';
+    const selection = tutorId;
+    this.emit(sessionId, { type: 'turn_start', tutorId, messageId: assistantMessageId });
 
     try {
       const started = await adapter.startSession({
@@ -648,25 +682,24 @@ export class AgentOrchestrator {
         resumeRemoteSessionId: session.remoteSessionId,
       });
 
-      const supportsNoneEffort = Boolean(
-        started.effortOptions?.some((o) => o.id === 'none'),
-      );
+      const supports = (id: string) => started.effortOptions?.some(option => option.id === id);
+      const fastEffort = session.agentId === 'opencode' && supports('low') ? 'low' : null;
+      // Preserve the user's preferred level when thinking is temporarily off.
+      const preferredEffort = session.reasoningEffort ?? fastEffort ?? started.currentEffort;
       const effectiveTurnEffort = session.thinkingEnabled
-        ? session.reasoningEffort
-        : supportsNoneEffort
-          ? 'none'
-          : session.reasoningEffort;
+        ? session.reasoningEffort ?? fastEffort
+        : supports('none') ? 'none' : fastEffort ?? session.reasoningEffort;
 
       const sessionChanged = started.remoteSessionId !== session.remoteSessionId;
       if (
         sessionChanged ||
         (!session.modelId && started.currentModelId) ||
-        (session.thinkingEnabled && !session.reasoningEffort && started.currentEffort)
+        (!session.reasoningEffort && preferredEffort)
       ) {
         this.store.updateSession(sessionId, {
           remoteSessionId: started.remoteSessionId,
           modelId: session.modelId ?? started.currentModelId ?? null,
-          reasoningEffort: session.reasoningEffort ?? started.currentEffort ?? null,
+          reasoningEffort: preferredEffort ?? null,
         });
       }
 
@@ -676,18 +709,18 @@ export class AgentOrchestrator {
         models: started.models,
         currentModelId: session.modelId ?? started.currentModelId,
         effortOptions: started.effortOptions,
-        currentEffort: session.reasoningEffort ?? started.currentEffort,
+        currentEffort: preferredEffort,
       });
 
       liveState.statusDetail = null;
 
       const remoteKey = `${session.agentId}:${started.remoteSessionId}`;
       const primedMode = this.primedRemoteModes.get(remoteKey);
-      const includeSystemPreamble = !started.resumed || primedMode !== session.tutorMode;
+      const includeSystemPreamble = !started.resumed || primedMode !== selection;
       const historyTranscript =
         !started.resumed && params.priorMessages.length > 0
           ? params.priorMessages.slice(-12).map((m) => ({
-              role: m.role,
+              role: m.tutorId ?? m.role,
               content: m.content,
             }))
           : undefined;
@@ -708,11 +741,14 @@ export class AgentOrchestrator {
         userText: params.userText,
         terminalContext: params.terminalContext,
         labEnv: params.labEnv,
+        selection,
         tutorMode: session.tutorMode,
         locale: params.locale,
         thinkingEnabled: session.thinkingEnabled,
         includeSystemPreamble,
-        historyTranscript,
+        historyTranscript: historyTranscript && session.skillMap
+          ? [{ role: 'skill_map', content: JSON.stringify(session.skillMap) }, ...historyTranscript]
+          : historyTranscript,
         profile,
         learningDepth: session.learningDepth,
         depthConfirmed: session.depthConfirmed,
@@ -722,21 +758,22 @@ export class AgentOrchestrator {
         sessionTopic: session.topic || session.title,
       });
 
-      this.primedRemoteModes.set(remoteKey, session.tutorMode);
+      this.primedRemoteModes.set(remoteKey, selection);
 
+      // ACP applies model and effort in startSession. Codex also needs them
+      // on turn/start. Preserve overrides such as disabling thinking mid-session.
+      const acp = session.agentId !== 'codex';
       const turnResult = await adapter.sendTurn({
         remoteSessionId: started.remoteSessionId,
-        prompt: promptText,
-        modelId: session.modelId,
-        reasoningEffort: effectiveTurnEffort,
+        prompt: session.agentId === 'opencode'
+          ? '[Learning chat] Answer the learner directly in one concise step. For conceptual questions, use existing knowledge; skip project inspection, planning and tool calls unless requested or needed.\n' + promptText
+          : promptText,
+        modelId: acp && started.currentModelId === session.modelId ? null : session.modelId,
+        reasoningEffort: acp && started.currentEffort === effectiveTurnEffort ? null : effectiveTurnEffort,
         emit: (ev) => {
           if (ev.type === 'text_delta') {
             liveState.content += ev.delta;
-            this.emit(sessionId, {
-              type: 'text_delta',
-              messageId: assistantMessageId,
-              delta: ev.delta,
-            });
+            this.emit(sessionId, { type: 'text_delta', messageId: assistantMessageId, delta: ev.delta });
           } else if (ev.type === 'thinking_delta') {
             if (!session.thinkingEnabled) return;
             liveState.thinking += ev.delta;
@@ -806,7 +843,7 @@ export class AgentOrchestrator {
       const savedMessage = this.store.addMessage({
         id: assistantMessageId,
         sessionId,
-        role: 'assistant',
+        role: 'assistant', tutorId,
         content: cleanContent || '(Agent returned no text output.)',
         thinking: liveState.thinking || null,
         toolCalls: Array.from(liveState.toolCalls.values()),
@@ -826,7 +863,7 @@ export class AgentOrchestrator {
         this.store.addMessage({
           id: assistantMessageId,
           sessionId,
-          role: 'assistant',
+          role: 'assistant', tutorId,
           content: `${liveState.content}\n\n> [Stream interrupted: ${errMsg}]`,
           thinking: liveState.thinking || null,
           toolCalls: Array.from(liveState.toolCalls.values()),

@@ -281,6 +281,17 @@ function sanitizeLooseJson(input: string): string {
     }
 
     if (ch === '"') {
+      // Models sometimes close the key after the colon: "label:".com TLD".
+      // Only repair known keys in property position, outside string values.
+      if (/[{,]\s*$/.test(out)) {
+        const misplaced = /^"(label|title|name|sub|detail|id|from|to):"(?=[^"\s,}\]])/.exec(input.slice(i, i + 16));
+        if (misplaced) {
+          out += `"${misplaced[1]}":"`;
+          i += misplaced[0].length - 1;
+          inString = true;
+          continue;
+        }
+      }
       inString = true;
       out += ch;
       continue;

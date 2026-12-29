@@ -1,25 +1,24 @@
+import type { TutorSelection } from '../../shared/types.js';
+import { tutors } from '../../shared/tutors/registry.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
-  Brain,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Compass,
   Copy,
   Download,
-  Gauge,
   Languages,
   Loader2,
   Moon,
+  Pencil,
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
   RefreshCw,
   RotateCcw,
   SendToBack,
-  Sparkles,
   Sun,
   Terminal,
   UserCog,
@@ -41,14 +40,12 @@ import type {
   SessionRecord,
   SuggestedTopicItem,
   ToolCallRecord,
-  TutorMode,
   UsageInfo,
+  VoiceStatusResponse,
 } from '../../shared/types.js';
 import {
-  LEARNING_DEPTH_META,
   mapStarterTopicsToItems,
   SOCRATIC_QUICK_ACTIONS,
-  VALID_LEARNING_DEPTHS,
 } from '../../shared/socratic.js';
 import { MESSAGES } from '../i18n.js';
 import type { ThemeMode } from '../theme.js';
@@ -60,7 +57,6 @@ import { MarkdownMessage } from './MarkdownMessage.js';
 import { ApprovalCard } from './ApprovalCard.js';
 import { SkillMapBar } from './SkillMapBar.js';
 import { ComposerBar } from './ComposerBar.js';
-import { SegmentedControl } from './SegmentedControl.js';
 import { formatSessionDisplayTitle } from './Sidebar.js';
 import { showToast } from './ToastHost.js';
 
@@ -89,12 +85,14 @@ interface TutorPaneProps {
   onToggleLocale: () => void;
   theme: ThemeMode;
   onToggleTheme: () => void;
+  pendingTutor: TutorSelection;
+  switchingTutor: boolean;
+  onChooseTutor: (selection: TutorSelection, prompt?: string) => void;
   session: SessionRecord | null;
   activeAgentId: AgentId;
   activeModelId: string | null;
   activeReasoningEffort: string | null;
   activeThinkingEnabled: boolean;
-  activeTutorMode: TutorMode;
   activeLearningDepth: LearningDepth;
   confirmingDepth: boolean;
   aiTopics: SuggestedTopicItem[] | null;
@@ -107,6 +105,7 @@ interface TutorPaneProps {
   availableModels: AgentModelOption[];
   availableEfforts: AgentEffortOption[];
   probingModels: boolean;
+  onRefreshModels: () => void;
   agentLiveStatus: AgentStatusState;
   agentStatusDetail: string | null;
   labSetupNotice: LabSetupBannerState | null;
@@ -124,8 +123,6 @@ interface TutorPaneProps {
   onChangeModel: (modelId: string) => void;
   onChangeReasoningEffort: (effort: string) => void;
   onToggleThinking: () => void;
-  onChangeTutorMode: (mode: TutorMode) => void;
-  onChangeLearningDepth: (depth: LearningDepth) => void;
   onOpenProfileModal: () => void;
   onTopicFocusDomainChange: (val: string) => void;
   onRefreshTopics: () => void;
@@ -133,9 +130,10 @@ interface TutorPaneProps {
   onSelectDepth: (depth: LearningDepth) => void;
   onStartConceptSession: (concept: NextConceptItem) => void;
   onSendMessage: (text: string) => void;
+  onEditMessage: (id: string, lastId: string, text: string) => Promise<void>;
   onRetryLastTurn: () => void;
   onStreamingSettled: () => void;
-  onPickStarterTopic: (topic: { title: string; prompt: string }) => void;
+  onPickStarterTopic: (topic: SuggestedTopicItem) => void;
   onSendLastRunOutput: () => void;
   onDismissLastRun: () => void;
   onDiagnoseLabSetup: () => void;
@@ -151,6 +149,11 @@ interface TutorPaneProps {
   onToggleDesktopSidebar: () => void;
   desktopLabOpen: boolean;
   onToggleDesktopLab: () => void;
+  isTouchMobile: boolean;
+  isMobileKeyboardOpen: boolean;
+  mobileViewportHeight: number | null;
+  voiceStatus?: VoiceStatusResponse | null;
+  onVoiceStatusChange?: (status: VoiceStatusResponse) => void;
 }
 
 function ThinkingBlock({
@@ -167,7 +170,7 @@ function ThinkingBlock({
   replayKey?: number;
 }) {
   const t = MESSAGES[locale];
-  const [open, setOpen] = useState(Boolean(streaming));
+  const [open, setOpen] = useState(false);
   if (!thinking.trim()) return null;
 
   return (
@@ -175,11 +178,15 @@ function ThinkingBlock({
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
         className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--ink-primary)]"
       >
-        {open ? <ChevronDown className="h-3.5 w-3.5 text-[var(--ink-muted)]" /> : <ChevronRight className="h-3.5 w-3.5 text-[var(--ink-muted)]" />}
-        <Brain className="h-3.5 w-3.5 text-[var(--accent-ink)]" />
-        <span>{streaming && !isDone ? t.thinkingActive : t.reasoningTrace}</span>
+        {open ? (
+          <ChevronDown className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
+        ) : (
+          <ChevronRight className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
+        )}
+        <span>{t.reasoningTrace}</span>
       </button>
       {open && (
         <div className="max-h-52 overflow-y-auto border-t border-[var(--hairline)] px-3.5 py-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap text-[var(--ink-secondary)]">
@@ -286,11 +293,15 @@ function SettledMessageActions({
   content,
   canRetry,
   onRetry,
+  onEdit,
+  editDisabled,
 }: {
   locale: Locale;
   content: string;
-  canRetry: boolean;
-  onRetry: () => void;
+  canRetry?: boolean;
+  onRetry?: () => void;
+  onEdit?: () => void;
+  editDisabled?: boolean;
 }) {
   const t = MESSAGES[locale];
   const [copied, setCopied] = useState(false);
@@ -300,17 +311,17 @@ function SettledMessageActions({
       await navigator.clipboard.writeText(content);
       setCopied(true);
       showToast(
-        locale === 'zh' ? '已复制导师回复到剪贴板' : 'Copied tutor reply to clipboard',
+        locale === 'zh' ? '已复制到剪贴板' : 'Copied to clipboard',
         'success',
       );
       setTimeout(() => setCopied(false), 1600);
     } catch {
-      // Clipboard may be unavailable
+      showToast(locale === 'zh' ? '复制失败，请检查剪贴板权限' : 'Could not copy. Check clipboard permissions.', 'error');
     }
   }
 
   return (
-    <div className="stream-actions-fade mt-2.5 flex items-center gap-1">
+    <div className={`stream-actions-fade flex items-center gap-1 ${onEdit ? 'justify-end' : 'mt-2.5'}`}>
       <button
         type="button"
         onClick={() => void handleCopy()}
@@ -323,6 +334,13 @@ function SettledMessageActions({
         {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
         <span>{copied ? t.copied : t.copy}</span>
       </button>
+      {onEdit && (
+        <button type="button" onClick={onEdit} disabled={editDisabled}
+          className="ui-press inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)] disabled:opacity-40">
+          <Pencil className="h-3.5 w-3.5" />
+          {locale === 'zh' ? '编辑' : 'Edit'}
+        </button>
+      )}
       {canRetry && (
         <button
           type="button"
@@ -348,7 +366,6 @@ export function TutorPane(props: TutorPaneProps) {
     activeModelId,
     activeReasoningEffort,
     activeThinkingEnabled,
-    activeTutorMode,
     activeLearningDepth,
     confirmingDepth,
     aiTopics,
@@ -361,6 +378,7 @@ export function TutorPane(props: TutorPaneProps) {
     availableModels,
     availableEfforts,
     probingModels,
+    onRefreshModels,
     agentLiveStatus,
     agentStatusDetail,
     labSetupNotice,
@@ -378,8 +396,6 @@ export function TutorPane(props: TutorPaneProps) {
     onChangeModel,
     onChangeReasoningEffort,
     onToggleThinking,
-    onChangeTutorMode,
-    onChangeLearningDepth,
     onOpenProfileModal,
     onTopicFocusDomainChange,
     onRefreshTopics,
@@ -405,6 +421,11 @@ export function TutorPane(props: TutorPaneProps) {
     onToggleDesktopSidebar,
     desktopLabOpen,
     onToggleDesktopLab,
+    isTouchMobile,
+    isMobileKeyboardOpen,
+    mobileViewportHeight,
+    voiceStatus,
+    onVoiceStatusChange,
   } = props;
 
   const t = MESSAGES[locale];
@@ -414,30 +435,11 @@ export function TutorPane(props: TutorPaneProps) {
   const isAtBottomRef = useRef(true);
   const [showJumpLatest, setShowJumpLatest] = useState(false);
   const [dismissedNotInstalledAgent, setDismissedNotInstalledAgent] = useState<string | null>(null);
-  const [depthMenuOpen, setDepthMenuOpen] = useState(false);
-  const depthMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setDismissedNotInstalledAgent(null);
   }, [activeAgentId]);
 
-  useEffect(() => {
-    if (!depthMenuOpen) return;
-    const handlePointerDown = (e: MouseEvent) => {
-      if (depthMenuRef.current && !depthMenuRef.current.contains(e.target as Node)) {
-        setDepthMenuOpen(false);
-      }
-    };
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setDepthMenuOpen(false);
-    };
-    document.addEventListener('mousedown', handlePointerDown);
-    window.addEventListener('keydown', handleKey);
-    return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
-      window.removeEventListener('keydown', handleKey);
-    };
-  }, [depthMenuOpen]);
 
   const shouldAnimateWelcome = useRef(!hasPlayedWelcomeEntry).current;
   useEffect(() => {
@@ -468,10 +470,42 @@ export function TutorPane(props: TutorPaneProps) {
     const el = scrollContainerRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
-  }, [messages.length, streaming?.content, streaming?.thinking, pendingApprovals.length]);
+  }, [
+    messages.length,
+    streaming?.content,
+    streaming?.thinking,
+    pendingApprovals.length,
+    isMobileKeyboardOpen,
+    mobileViewportHeight,
+  ]);
 
   const currentAgent = agents.find((a) => a.id === activeAgentId);
-  const isBusy = Boolean(streaming && !streaming.isDone);
+  const isBusy = props.switchingTutor || Boolean(streaming && !streaming.isDone);
+  const zh = locale === 'zh';
+  const selected = session?.activeTutorId ?? (session ? 'auto' : props.pendingTutor);
+  const reason = session?.tutorSelectionReason === 'fallback'
+    ? (zh ? '未识别到教学偏好，默认使用苏格拉底' : 'Default method for an unclear goal')
+    : selected === 'feynman'
+      ? (zh ? '先用类比建立直觉' : 'Build intuition with analogies')
+      : (zh ? '通过提问推导原理' : 'Reason through questions');
+
+  const [edit, setEdit] = useState<{ id: string; lastId: string; text: string } | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
+  useEffect(() => setEdit(null), [session?.id]);
+
+  async function submitEdit() {
+    if (!edit?.text.trim() || savingEdit || streaming || isBusy) return;
+    setSavingEdit(true);
+    try {
+      await props.onEditMessage(edit.id, edit.lastId, edit.text.trim());
+      setEdit(null);
+      jumpToLatest();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : (zh ? '重新发送失败' : 'Resend failed'), 'error');
+    } finally {
+      setSavingEdit(false);
+    }
+  }
 
   const lastAssistantId = [...messages]
     .reverse()
@@ -480,7 +514,6 @@ export function TutorPane(props: TutorPaneProps) {
 
   const displayedTopics: SuggestedTopicItem[] =
     aiTopics && aiTopics.length > 0 ? aiTopics : mapStarterTopicsToItems(locale);
-  const activeDepthMeta = LEARNING_DEPTH_META[activeLearningDepth];
 
   return (
     <main className="relative flex h-full min-w-0 flex-1 flex-col bg-[var(--bg-canvas)]">
@@ -518,91 +551,7 @@ export function TutorPane(props: TutorPaneProps) {
           )}
         </div>
 
-        {/* Sliding Segmented Mode Control + Quiet Utility Actions */}
         <div className="flex shrink-0 items-center gap-1.5">
-          <SegmentedControl
-            value={activeTutorMode}
-            disabled={isBusy}
-            ariaLabel="Tutor mode"
-            onChange={onChangeTutorMode}
-            options={[
-              {
-                value: 'socratic',
-                label: t.socraticMode,
-                icon: (
-                  <Compass
-                    className={`h-3.5 w-3.5 ${
-                      activeTutorMode === 'socratic'
-                        ? 'text-[var(--accent-ink)]'
-                        : 'text-[var(--ink-muted)]'
-                    }`}
-                  />
-                ),
-              },
-              {
-                value: 'direct',
-                label: t.directMode,
-                icon: <Sparkles className="h-3.5 w-3.5" />,
-              },
-            ]}
-          />
-
-          {session && activeTutorMode === 'socratic' && (
-            <div ref={depthMenuRef} className="relative">
-              <button
-                type="button"
-                disabled={isBusy}
-                onClick={() => setDepthMenuOpen((v) => !v)}
-                title={t.depthHeaderTooltip}
-                aria-expanded={depthMenuOpen}
-                className="ui-press inline-flex h-8 items-center gap-1 rounded-lg bg-[var(--bg-surface)] px-2 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--ink-primary)] disabled:opacity-50"
-              >
-                <Gauge className="h-3.5 w-3.5 text-[var(--accent-ink)]" />
-                <span className="hidden sm:inline">{activeDepthMeta.shortLabel[locale]}</span>
-                <ChevronDown className="h-3 w-3 text-[var(--ink-muted)]" />
-              </button>
-              {depthMenuOpen && (
-                <div
-                  role="menu"
-                  className="ui-popover-down absolute top-full right-0 z-40 mt-1.5 w-56 rounded-xl bg-[var(--bg-elevated)] p-1.5 shadow-xl ring-1 ring-[var(--hairline-strong)]"
-                >
-                  {VALID_LEARNING_DEPTHS.map((depthId) => {
-                    const meta = LEARNING_DEPTH_META[depthId];
-                    const selected = depthId === activeLearningDepth;
-                    return (
-                      <button
-                        key={depthId}
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setDepthMenuOpen(false);
-                          if (depthId !== activeLearningDepth) {
-                            onChangeLearningDepth(depthId);
-                          }
-                        }}
-                        className={`ui-press flex w-full flex-col rounded-lg px-2.5 py-2 text-left text-xs ${
-                          selected
-                            ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)]'
-                            : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)]'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-semibold">{meta.label[locale]}</span>
-                          <span className="tabular-nums-mono text-xs opacity-80">
-                            {meta.roundsText[locale]}
-                          </span>
-                        </div>
-                        <span className="mt-0.5 text-xs text-[var(--ink-muted)]">
-                          {meta.summary[locale]}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
-
           <button
             type="button"
             onClick={onOpenProfileModal}
@@ -772,7 +721,7 @@ export function TutorPane(props: TutorPaneProps) {
       <div
         ref={scrollContainerRef}
         onScroll={handleScroll}
-        className="relative min-h-0 flex-1 overflow-y-auto px-5 py-6"
+        className="relative min-h-0 flex-1 overflow-y-auto px-3.5 py-4 sm:px-5 sm:py-6"
       >
         <div className="mx-auto max-w-[740px] space-y-6">
           {messages.length === 0 && !streaming && (
@@ -844,10 +793,7 @@ export function TutorPane(props: TutorPaneProps) {
                     type="button"
                     disabled={isBusy || refreshingTopics}
                     onClick={() =>
-                      onPickStarterTopic({
-                        title: topic.title,
-                        prompt: topic.prompt,
-                      })
+                      onPickStarterTopic(topic)
                     }
                     style={
                       shouldAnimateWelcome
@@ -886,7 +832,7 @@ export function TutorPane(props: TutorPaneProps) {
               className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
             >
               {msg.role === 'user' ? (
-                <div className="max-w-[85%] space-y-2">
+                <div className={`min-w-0 space-y-1 ${edit?.id === msg.id ? 'w-full' : 'max-w-[85%]'}`}>
                   {msg.terminalContext && (
                     <details className="rounded-xl bg-[var(--status-ok-bg)] px-3.5 py-2 text-xs text-[var(--status-ok-ink)]">
                       <summary className="flex cursor-pointer items-center gap-1.5 font-medium">
@@ -898,15 +844,50 @@ export function TutorPane(props: TutorPaneProps) {
                       </pre>
                     </details>
                   )}
-                  <div className="rounded-2xl rounded-br-md bg-[var(--bg-surface)] px-4 py-2.5 text-[14.5px] leading-relaxed whitespace-pre-wrap text-[var(--ink-primary)]">
-                    {msg.content}
-                  </div>
+                  {edit?.id === msg.id ? (
+                    <form className="rounded-2xl bg-[var(--bg-surface)] p-3 ring-1 ring-[var(--hairline-strong)]"
+                      onSubmit={event => { event.preventDefault(); void submitEdit(); }}>
+                      <textarea autoFocus aria-label={zh ? '编辑消息' : 'Edit message'}
+                        className="max-h-72 min-h-20 w-full resize-y bg-transparent px-1 text-[15px] leading-relaxed text-[var(--ink-primary)] outline-none"
+                        rows={Math.min(10, 2 + edit.text.split('\n').length)}
+                        value={edit.text} disabled={savingEdit}
+                        onChange={e => setEdit({ ...edit, text: e.target.value })}
+                        onKeyDown={e => {
+                          if (e.nativeEvent.isComposing) return;
+                          if (e.key === 'Escape') setEdit(null);
+                          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) e.currentTarget.form?.requestSubmit();
+                        }} />
+                      <div className="flex flex-wrap items-center justify-end gap-2 text-xs">
+                        <span className="mr-auto text-[var(--ink-muted)]">
+                          {zh ? '重新发送会删除这条消息之后的所有对话。' : 'Resending deletes all later messages.'}
+                        </span>
+                        <button type="button" className="ui-press rounded-xl px-3 py-2 text-[var(--ink-secondary)] hover:bg-[var(--bg-surface-hover)]"
+                          disabled={savingEdit} onClick={() => setEdit(null)}>{zh ? '取消' : 'Cancel'}</button>
+                        <button type="submit" disabled={!edit.text.trim() || savingEdit || !!streaming || isBusy}
+                          className="ui-press rounded-xl bg-[var(--accent)] px-3 py-2 font-medium text-black disabled:opacity-40">
+                          {zh ? '重新发送' : 'Resend'}
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <>
+                      <div className="rounded-2xl rounded-br-md bg-[var(--bg-surface)] px-4 py-2.5 text-[14.5px] leading-relaxed whitespace-pre-wrap break-words text-[var(--ink-primary)]">
+                        {msg.content}
+                      </div>
+                      <SettledMessageActions locale={locale} content={msg.content}
+                        editDisabled={isBusy || !!streaming || savingEdit || !!edit}
+                        onEdit={() => setEdit({ id: msg.id, text: msg.content, lastId: lastMessageId! })} />
+                    </>
+                  )}
                 </div>
               ) : (
-                <article className="w-full">
+                <article className="w-full min-w-0 max-w-full">
                   <div className="mb-2 flex items-center gap-2 text-xs text-[var(--ink-muted)]">
                     <span className="font-semibold text-[var(--ink-secondary)]">
-                      {t.tutorRoleName}
+                      {tutors[msg.tutorId ?? 'socrates'][locale]}
+                      {session?.tutorSelectionReason && msg.id === messages.find(m => m.role === 'assistant')?.id && (
+                        <span className="ml-2 font-normal">{reason}</span>
+                      )}
                     </span>
                     {msg.usage?.totalTokens && (
                       <span className="tabular-nums-mono text-xs text-[var(--ink-muted)]">
@@ -918,7 +899,7 @@ export function TutorPane(props: TutorPaneProps) {
                   {msg.toolCalls && msg.toolCalls.length > 0 && (
                     <ToolCallsList toolCalls={msg.toolCalls} />
                   )}
-                  <div className="pl-0.5">
+                  <div className="min-w-0 max-w-full pl-0.5">
                     <MarkdownMessage
                       locale={locale}
                       content={msg.content}
@@ -937,6 +918,19 @@ export function TutorPane(props: TutorPaneProps) {
                       cardsDisabled={isBusy || confirmingDepth}
                     />
                   </div>
+                  {msg.id === lastMessageId && !streaming && session?.depthConfirmed && selected !== 'auto' && (
+                    <button
+                      className="ui-press mt-2 rounded-lg px-1.5 py-1 text-xs text-[var(--ink-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--accent-ink)]"
+                      disabled={isBusy}
+                      onClick={() => selected === 'socrates'
+                        ? props.onChooseTutor('feynman', zh ? '请换个直观的例子解释当前难点。' : 'Explain this with a concrete example.')
+                        : props.onChooseTutor('socrates', zh ? '请用一个问题检查我对当前概念的理解。' : 'Test my understanding with one question.')}
+                    >
+                      {selected === 'socrates'
+                        ? (zh ? '让费曼讲解' : 'Ask Feynman to explain')
+                        : (zh ? '让苏格拉底检查理解' : 'Check with Socrates')}
+                    </button>
+                  )}
                   <SettledMessageActions
                     locale={locale}
                     content={msg.content}
@@ -950,7 +944,7 @@ export function TutorPane(props: TutorPaneProps) {
 
           {/* Active Streaming Assistant Document Stream */}
           {streaming && (
-            <article className="flex w-full flex-col items-start" aria-busy={!streaming.isDone}>
+            <article className="flex w-full min-w-0 max-w-full flex-col items-start" aria-busy={!streaming.isDone}>
               <div className="mb-2 flex items-center gap-2 text-xs text-[var(--ink-muted)]">
                 <span
                   aria-hidden="true"
@@ -958,13 +952,13 @@ export function TutorPane(props: TutorPaneProps) {
                     reducedMotion ? '' : 'animate-pulse'
                   }`}
                 />
-                <span className="font-medium text-[var(--ink-primary)]">{t.tutorRoleName}</span>
+                <span className="font-medium text-[var(--ink-primary)]">{session?.activeTutorId ? tutors[session.activeTutorId][locale] : t.tutorRoleName}</span>
                 {agentStatusDetail && (
                   <span className="text-[var(--ink-muted)]">{agentStatusDetail}</span>
                 )}
               </div>
-              <div className="w-full">
-                {streaming.thinking && (
+              <div className="w-full min-w-0 max-w-full">
+                {streaming.thinking && streaming.isDone && (
                   <ThinkingBlock
                     locale={locale}
                     thinking={streaming.thinking}
@@ -976,7 +970,7 @@ export function TutorPane(props: TutorPaneProps) {
                 {streaming.toolCalls.length > 0 && (
                   <ToolCallsList toolCalls={streaming.toolCalls} streaming />
                 )}
-                <div className="relative min-h-[2.5rem] pl-0.5">
+                <div className="relative min-h-[2.5rem] min-w-0 max-w-full pl-0.5">
                   <WaitRose
                     waiting={!streaming.content && !streaming.isDone}
                     label={t.thinkingWaitLabel}
@@ -1019,7 +1013,13 @@ export function TutorPane(props: TutorPaneProps) {
       </div>
 
       {/* Composer Footer (Clean surface dock + anchored Jump-to-Latest pill) */}
-      <div className="relative bg-gradient-to-t from-[var(--bg-canvas)] via-[var(--bg-canvas)]/95 to-transparent px-5 pt-2 pb-4">
+      <div
+        className={`relative shrink-0 ${
+          isMobileKeyboardOpen
+            ? 'bg-[var(--bg-canvas)] px-2 pt-1 pb-[2px] sm:px-5'
+            : 'bg-gradient-to-t from-[var(--bg-canvas)] via-[var(--bg-canvas)]/95 to-transparent px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 sm:pb-4'
+        }`}
+      >
         {showJumpLatest && (messages.length > 0 || streaming) && (
           <div className="pointer-events-none absolute right-0 bottom-full left-0 z-20 mb-2 flex justify-center">
             <button
@@ -1032,16 +1032,28 @@ export function TutorPane(props: TutorPaneProps) {
             </button>
           </div>
         )}
-        <div className="mx-auto max-w-[740px] space-y-2.5">
+        <div
+          className={`mx-auto max-w-[740px] ${
+            isMobileKeyboardOpen ? 'space-y-1.5' : 'space-y-2.5'
+          }`}
+        >
           {/* Quick Socratic Action Strip (Single-row, lightweight, non-duplicative) */}
-          {messages.length > 0 && (
+          {messages.length > 0 && !isMobileKeyboardOpen && (
             <div className="no-scrollbar flex flex-nowrap items-center gap-1 overflow-x-auto pb-0.5">
               {SOCRATIC_QUICK_ACTIONS.filter((a) => a.id !== 'visualize').map((action) => (
                 <button
                   key={action.id}
                   type="button"
                   disabled={isBusy}
-                  onClick={() => onSendMessage(action.prompt[locale])}
+                  onClick={() => {
+                    if (selected === 'feynman' && action.id === 'unsure') {
+                      onSendMessage(zh ? '请换一种更简单的类比，再让我复述。' : 'Use a simpler analogy, then ask me to explain it back.');
+                    } else if (selected === 'feynman' && action.id === 'exercise') {
+                      onSendMessage(zh ? '请先解释一个小实验的原理，再带我在终端验证。' : 'Explain a small experiment, then guide me through it in the terminal.');
+                    } else {
+                      onSendMessage(action.prompt[locale]);
+                    }
+                  }}
                   className="ui-press shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-medium text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)] disabled:opacity-45"
                 >
                   {action.label[locale]}
@@ -1106,6 +1118,8 @@ export function TutorPane(props: TutorPaneProps) {
           )}
 
           <ComposerBar
+            selectedTutor={selected}
+            onChooseTutor={props.onChooseTutor}
             locale={locale}
             hasMessages={messages.length > 0}
             draftInput={draftInput}
@@ -1119,6 +1133,7 @@ export function TutorPane(props: TutorPaneProps) {
             availableModels={availableModels}
             availableEfforts={availableEfforts}
             probingModels={probingModels}
+            onRefreshModels={onRefreshModels}
             agentLiveStatus={agentLiveStatus}
             agentStatusDetail={agentStatusDetail}
             autoAttachTerminal={autoAttachTerminal}
@@ -1132,6 +1147,10 @@ export function TutorPane(props: TutorPaneProps) {
             onQuickVisualize={onQuickVisualize}
             onSendMessage={onSendMessage}
             onCancelTurn={onCancelTurn}
+            isTouchMobile={isTouchMobile}
+            isMobileKeyboardOpen={isMobileKeyboardOpen}
+            voiceStatus={voiceStatus}
+            onVoiceStatusChange={onVoiceStatusChange}
           />
         </div>
       </div>

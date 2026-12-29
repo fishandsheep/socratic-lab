@@ -204,9 +204,9 @@ describe('Visual Concept Engine — Graph Layout & Streaming Stabilization', () 
     assert.ok(stabilizedComplete.includes('你发现了什么？'));
   });
 
-  it('exposes visual protocol instructions in both tutor modes and visualize quick action', () => {
+  it('exposes visual protocol instructions in both languages and visualize quick action', () => {
     assert.ok(buildTutorSystemInstructions('socratic', 'zh').includes('```visual'));
-    assert.ok(buildTutorSystemInstructions('direct', 'en').includes('```visual'));
+    assert.ok(buildTutorSystemInstructions('socratic', 'en').includes('```visual'));
     assert.ok(SOCRATIC_QUICK_ACTIONS.some((a) => a.id === 'visualize'));
   });
 
@@ -287,4 +287,14 @@ describe('Visual Concept Engine — Graph Layout & Streaming Stabilization', () 
     assert.ok(html.includes('现在趁热打铁'), 'Follow-up prose after closing fence must remain visible');
     assert.ok(html.includes('python3'), 'Follow-up bash block must still render');
   });
+});
+
+it('repairs a misplaced closing quote on a visual label without changing literal text', () => {
+  const result = parseVisualSpec('{"kind":"sequence","actors":[{"id":"a","label":"Client"},{"id":"b","label:".com TLD","sub":"root"}],"messages":[{"from":"a","to":"b","label":"lookup"}]}');
+  assert.ok(result.ok && result.spec.kind === 'sequence');
+  assert.equal(result.spec.actors[1].label, '.com TLD');
+  assert.equal(result.spec.actors[1].sub, 'root');
+  const valid = parseVisualSpec('{"kind":"sequence","actors":[{"id":"a","label":"label:"},"b"],"messages":[{"from":"a","to":"b","label":"lookup"}]}');
+  assert.ok(valid.ok && valid.spec.kind === 'sequence');
+  assert.equal(valid.spec.actors[0].label, 'label:');
 });

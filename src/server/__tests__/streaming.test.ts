@@ -111,3 +111,13 @@ describe('Streaming text engine (Section 2, 6, 9 checks)', () => {
     assert.ok(closedDepth.includes('请选择'));
   });
 });
+
+it('reveals a single large prose batch progressively without waiting for another delta', () => {
+  const buf = new PacedBuffer('word', 110);
+  buf.update('字'.repeat(500), true);
+  assert.ok(buf.step(1 / 60).revealedChars > 0);
+  for (let i = 1; i < 24; i++) buf.step(1 / 60);
+  assert.ok(buf.step(1 / 60).revealedChars < 500);
+  for (let i = 0; i < 70; i++) buf.step(1 / 60);
+  assert.ok(buf.step(1 / 60).settled);
+});

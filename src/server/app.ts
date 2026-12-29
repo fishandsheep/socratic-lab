@@ -1,3 +1,4 @@
+import type { TutorId, TutorSelection } from '../shared/types.js';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
 import { Hono } from 'hono';
@@ -12,7 +13,8 @@ import type {
   StreamEvent,
   TutorMode,
   TutorStylePreset,
-  UserProfileInput,
+  UserProfile,
+  VoiceCloudProvider,
 } from '../shared/types.js';
 import {
   VALID_LEARNER_ROLES,
@@ -27,6 +29,12 @@ import {
 import type { LearningStore } from './db.js';
 import type { AgentOrchestrator } from './agents/registry.js';
 import { LabDistroManager, type SupportedDistro } from './lab.js';
+import {
+  getVoiceStatus,
+  MAX_VOICE_AUDIO_BYTES,
+  resolveVoiceSttConfig,
+  transcribeAudioBuffer,
+} from './voice.js';
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -43,7 +51,7 @@ const MIME_TYPES: Record<string, string> = {
 };
 
 const VALID_AGENTS = new Set<AgentId>(['antigravity', 'opencode', 'codex']);
-const VALID_MODES = new Set<TutorMode>(['socratic', 'direct']);
+const VALID_MODES = new Set<TutorMode>(['socratic']);
 const VALID_DEPTH_SET = new Set<LearningDepth>(VALID_LEARNING_DEPTHS);
 const VALID_ROLE_SET = new Set<LearnerRolePreset>(VALID_LEARNER_ROLES);
 const VALID_STYLE_SET = new Set<TutorStylePreset>(VALID_TUTOR_STYLES);
@@ -54,10 +62,12 @@ export interface AppDependencies {
   orchestrator: AgentOrchestrator;
   labDistros: LabDistroManager;
   staticDir?: string;
+  voiceEnv?: Record<string, string | undefined>;
+  voiceFetch?: typeof fetch;
 }
 
 export function createApp(deps: AppDependencies): Hono {
-  const { store, auth, orchestrator, labDistros, staticDir } = deps;
+  const { store, auth, orchestrator, labDistros, staticDir, voiceEnv, voiceFetch } = deps;
   const app = new Hono();
 
   app.use('*', securityHeadersMiddleware());
@@ -119,9 +129,9 @@ export function createApp(deps: AppDependencies): Hono {
     if (!VALID_AGENTS.has(id)) {
       return c.json({ error: 'Invalid agent id' }, 400);
     }
-    const body = (await c.req.json().catch(() => ({}))) as { modelId?: string | null };
+    const body = (await c.req.json().catch(() => ({}))) as { modelId?: string | null; forceRefresh?: boolean };
     try {
-      const result = await orchestrator.probeAgent(id, body.modelId ?? null);
+      const result = await orchestrator.probeAgent(id, body.modelId ?? null, body.forceRefresh === true);
       return c.json(result);
     } catch (err) {
       return c.json(
@@ -136,7 +146,7 @@ export function createApp(deps: AppDependencies): Hono {
   });
 
   api.put('/profile', async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as Partial<UserProfileInput>;
+    const body = (await c.req.json().catch(() => ({}))) as Partial<Omit<UserProfile, 'updatedAt'>>;
 
     if (body.learnerRole !== undefined && !VALID_ROLE_SET.has(body.learnerRole)) {
       return c.json({ error: 'Invalid learnerRole' }, 400);
@@ -207,12 +217,20 @@ export function createApp(deps: AppDependencies): Hono {
       reasoningEffort?: string | null;
       thinkingEnabled?: boolean;
       tutorMode?: TutorMode;
+      tutorSelection?: TutorSelection;
+      recommendedTutor?: TutorId;
       learningDepth?: LearningDepth;
       depthConfirmed?: boolean;
     };
 
     const agentId: AgentId =
       body.agentId && VALID_AGENTS.has(body.agentId) ? body.agentId : 'antigravity';
+    if (body.tutorSelection !== undefined && !['auto', 'socrates', 'feynman'].includes(body.tutorSelection)) {
+      return c.json({ error: 'Invalid tutorSelection' }, 400);
+    }
+    if (body.recommendedTutor !== undefined && !['socrates', 'feynman'].includes(body.recommendedTutor)) {
+      return c.json({ error: 'Invalid recommendedTutor' }, 400);
+    }
     const tutorMode: TutorMode =
       body.tutorMode && VALID_MODES.has(body.tutorMode) ? body.tutorMode : 'socratic';
     const learningDepth =
@@ -228,6 +246,8 @@ export function createApp(deps: AppDependencies): Hono {
       reasoningEffort: body.reasoningEffort ?? null,
       thinkingEnabled: body.thinkingEnabled,
       tutorMode,
+      tutorSelection: body.tutorSelection ?? (body.tutorMode ? 'socrates' : 'auto'),
+      recommendedTutor: body.recommendedTutor,
       learningDepth,
       depthConfirmed: body.depthConfirmed,
     });
@@ -262,12 +282,19 @@ export function createApp(deps: AppDependencies): Hono {
       reasoningEffort?: string | null;
       thinkingEnabled?: boolean;
       tutorMode?: TutorMode;
+      tutorSelection?: TutorSelection;
       learningDepth?: LearningDepth;
       depthConfirmed?: boolean;
     };
 
     if (body.agentId && !VALID_AGENTS.has(body.agentId)) {
       return c.json({ error: 'Invalid agentId' }, 400);
+    }
+    if (body.tutorSelection !== undefined && !['auto', 'socrates', 'feynman'].includes(body.tutorSelection)) {
+      return c.json({ error: 'Invalid tutorSelection' }, 400);
+    }
+    if (body.tutorSelection && orchestrator.isRunning(id)) {
+      return c.json({ error: 'Tutor is busy' }, 409);
     }
     if (body.tutorMode && !VALID_MODES.has(body.tutorMode)) {
       return c.json({ error: 'Invalid tutorMode' }, 400);
@@ -284,6 +311,7 @@ export function createApp(deps: AppDependencies): Hono {
       reasoningEffort: body.reasoningEffort,
       thinkingEnabled: body.thinkingEnabled,
       tutorMode: body.tutorMode,
+      tutorSelection: body.tutorSelection,
       learningDepth: body.learningDepth,
       depthConfirmed: body.depthConfirmed,
     });
@@ -349,6 +377,7 @@ export function createApp(deps: AppDependencies): Hono {
   api.post('/sessions/:id/messages', async (c) => {
     const id = c.req.param('id');
     const body = (await c.req.json().catch(() => ({}))) as {
+      edit?: { messageId: string; lastId: string };
       content?: string;
       terminalContext?: string | null;
       labEnv?: LabEnvironmentState | null;
@@ -356,13 +385,18 @@ export function createApp(deps: AppDependencies): Hono {
       isConceptEntry?: boolean;
     };
 
-    const content = body.content?.trim();
+    const content = typeof body.content === 'string' ? body.content.trim() : '';
+    if (body.edit !== undefined && (!body.edit || typeof body.edit.messageId !== 'string' ||
+        typeof body.edit.lastId !== 'string' || !body.edit.messageId || !body.edit.lastId)) {
+      return c.json({ error: 'Invalid edit' }, 400);
+    }
     if (!content) {
       return c.json({ error: 'Message content is required' }, 400);
     }
 
     try {
       const result = await orchestrator.sendUserMessage({
+        edit: body.edit,
         sessionId: id,
         content,
         terminalContext: body.terminalContext ?? null,
@@ -374,7 +408,7 @@ export function createApp(deps: AppDependencies): Hono {
       return c.json({ ...result, session }, 202);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      const code = msg.includes('not found') ? 404 : msg.includes('already running') ? 409 : 400;
+      const code = msg.includes('not found') ? 404 : msg.includes('already running') || msg === 'Conversation changed' ? 409 : 400;
       return c.json({ error: msg }, code);
     }
   });
@@ -396,6 +430,110 @@ export function createApp(deps: AppDependencies): Hono {
       return c.json({ error: 'Approval request not found or already resolved' }, 404);
     }
     return c.json({ ok: true });
+  });
+
+  api.get('/voice/status', (c) => {
+    return c.json(getVoiceStatus(voiceEnv ?? process.env, store.getVoiceConfig()));
+  });
+
+  api.put('/voice/config', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      provider?: VoiceCloudProvider;
+      apiKey?: string;
+      model?: string | null;
+      apiUrl?: string | null;
+    };
+
+    const provider = body.provider;
+    if (provider !== 'siliconflow' && provider !== 'groq' && provider !== 'custom') {
+      return c.json({ error: 'Invalid voice provider' }, 400);
+    }
+
+    const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
+    if (!apiKey) {
+      return c.json({ error: 'API key is required' }, 400);
+    }
+
+    let apiUrl: string | null = null;
+    if (typeof body.apiUrl === 'string' && body.apiUrl.trim()) {
+      const candidate = body.apiUrl.trim();
+      try {
+        const parsed = new URL(candidate);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          return c.json({ error: 'apiUrl must use http:// or https://' }, 400);
+        }
+        apiUrl = parsed.toString();
+      } catch {
+        return c.json({ error: 'Invalid apiUrl' }, 400);
+      }
+    } else if (provider === 'custom') {
+      return c.json({ error: 'apiUrl is required for custom provider' }, 400);
+    }
+
+    const saved = store.saveVoiceConfig({
+      provider,
+      apiKey,
+      model: typeof body.model === 'string' ? body.model.trim() || null : null,
+      apiUrl,
+    });
+    return c.json(getVoiceStatus(voiceEnv ?? process.env, saved));
+  });
+
+  api.delete('/voice/config', (c) => {
+    store.clearVoiceConfig();
+    return c.json(getVoiceStatus(voiceEnv ?? process.env, null));
+  });
+
+  api.post('/voice/transcribe', async (c) => {
+    const config = resolveVoiceSttConfig(voiceEnv ?? process.env, store.getVoiceConfig());
+    if (!config.configured) {
+      return c.json(
+        {
+          error:
+            'Cloud voice transcription is not configured. Set SILICONFLOW_API_KEY or GROQ_API_KEY in .env.',
+        },
+        501,
+      );
+    }
+
+    let formData: FormData;
+    try {
+      formData = await c.req.formData();
+    } catch {
+      return c.json({ error: 'Expected multipart/form-data with an audio file' }, 400);
+    }
+
+    const fileEntry = formData.get('audio') ?? formData.get('file');
+    if (!fileEntry || typeof fileEntry === 'string') {
+      return c.json({ error: 'Audio file field is required' }, 400);
+    }
+
+    if (fileEntry.size === 0) {
+      return c.json({ error: 'Audio recording is empty' }, 400);
+    }
+    if (fileEntry.size > MAX_VOICE_AUDIO_BYTES) {
+      return c.json({ error: 'Audio recording exceeds 15 MB limit' }, 413);
+    }
+
+    const langField = formData.get('language');
+    const language: Locale | null =
+      langField === 'en' ? 'en' : langField === 'zh' ? 'zh' : null;
+
+    try {
+      const arrayBuf = await fileEntry.arrayBuffer();
+      const result = await transcribeAudioBuffer({
+        buffer: new Uint8Array(arrayBuf),
+        mimeType: fileEntry.type,
+        fileName: 'name' in fileEntry && typeof fileEntry.name === 'string' ? fileEntry.name : null,
+        language,
+        config,
+        fetchImpl: voiceFetch,
+      });
+      return c.json(result);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return c.json({ error: message }, 502);
+    }
   });
 
   // Unkernel Practice Lab local distro cache (optional Alpine image)

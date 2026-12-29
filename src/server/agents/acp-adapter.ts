@@ -491,6 +491,7 @@ export class AcpAgentAdapter implements AgentAdapter {
   async probeModels(
     cwd: string,
     modelId?: string | null,
+    forceRefresh = false,
   ): Promise<{
     models: AgentModelOption[];
     defaultModelId?: string;
@@ -499,7 +500,7 @@ export class AcpAgentAdapter implements AgentAdapter {
   }> {
     const requestedModel = modelId?.trim() || null;
 
-    if (!requestedModel && this.cachedModels.length > 0) {
+    if (!forceRefresh && !requestedModel && this.cachedModels.length > 0) {
       return {
         models: this.cachedModels,
         defaultModelId: this.defaultModelId,
@@ -509,7 +510,7 @@ export class AcpAgentAdapter implements AgentAdapter {
     }
 
     if (
-      requestedModel &&
+      !forceRefresh && requestedModel &&
       this.cachedModels.length > 0 &&
       this.modelEffortsCache.has(requestedModel)
     ) {
@@ -529,9 +530,10 @@ export class AcpAgentAdapter implements AgentAdapter {
     }
 
     const promise = (async () => {
-      const client = await this.ensureConnected(cwd);
+      let client: StdioJsonRpcClient | undefined;
       let probeSessionId: string | undefined;
       try {
+        client = await this.ensureConnected(cwd);
         const res = await client.request<AcpSessionResult>(
           'session/new',
           { cwd, mcpServers: [] },
@@ -539,6 +541,10 @@ export class AcpAgentAdapter implements AgentAdapter {
         );
         probeSessionId = res?.sessionId;
         let extracted = extractModelsFromSession(res);
+        if (forceRefresh) {
+          if (!extracted.models.length) throw new Error('Agent returned no models');
+          this.modelEffortsCache.clear();
+        }
         if (extracted.models.length > 0) {
           this.cachedModels = extracted.models;
           this.defaultModelId = extracted.currentModelId;
@@ -595,7 +601,7 @@ export class AcpAgentAdapter implements AgentAdapter {
           defaultEffort: extracted.currentEffort,
         };
       } finally {
-        if (probeSessionId && client.isAlive) {
+        if (probeSessionId && client?.isAlive) {
           client
             .request('session/close', { sessionId: probeSessionId }, 3000)
             .catch(() => {});

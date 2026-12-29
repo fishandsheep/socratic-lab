@@ -1,3 +1,4 @@
+import { tutors } from '../../shared/tutors/registry.js';
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
@@ -263,7 +264,7 @@ export function Sidebar({
                           </span>
                           <span aria-hidden="true">·</span>
                           <span className="shrink-0 whitespace-nowrap">
-                            {session.tutorMode === 'socratic' ? t.socraticMode : t.directMode}
+                            {session.activeTutorId ? tutors[session.activeTutorId][locale] : (locale === 'zh' ? '自动选择' : 'Auto')}
                           </span>
                           <span className="ml-auto shrink-0 whitespace-nowrap tabular-nums">
                             {formatRelativeTime(session.updatedAt)}

@@ -1,3 +1,4 @@
+import type { TutorId, TutorSelection } from '../shared/types.js';
 import type {
   ActiveTurnSnapshot,
   AgentDescriptor,
@@ -18,6 +19,9 @@ import type {
   TutorMode,
   UserProfile,
   UserProfileInput,
+  VoiceConfigInput,
+  VoiceStatusResponse,
+  VoiceTranscribeResponse,
 } from '../shared/types.js';
 
 export class ApiError extends Error {
@@ -77,6 +81,7 @@ export const api = {
   probeAgent(
     id: AgentId,
     modelId?: string | null,
+    forceRefresh = false,
   ): Promise<{
     agent: AgentDescriptor;
     modelId?: string | null;
@@ -85,7 +90,7 @@ export const api = {
   }> {
     return requestJson(`/api/agents/${encodeURIComponent(id)}/probe`, {
       method: 'POST',
-      body: JSON.stringify(modelId ? { modelId } : {}),
+      body: JSON.stringify({ modelId, forceRefresh }),
     });
   },
 
@@ -125,6 +130,8 @@ export const api = {
     reasoningEffort?: string | null;
     thinkingEnabled?: boolean;
     tutorMode?: TutorMode;
+    tutorSelection?: TutorSelection;
+    recommendedTutor?: TutorId;
     learningDepth?: LearningDepth;
     depthConfirmed?: boolean;
   }): Promise<{ session: SessionRecord }> {
@@ -154,6 +161,7 @@ export const api = {
       reasoningEffort: string | null;
       thinkingEnabled: boolean;
       tutorMode: TutorMode;
+      tutorSelection: TutorSelection;
       learningDepth: LearningDepth;
       depthConfirmed: boolean;
     }>,
@@ -174,6 +182,7 @@ export const api = {
     sessionId: string,
     content: string,
     options?: {
+      edit?: { messageId: string; lastId: string };
       terminalContext?: string | null;
       labEnv?: LabEnvironmentState | null;
       locale?: Locale;
@@ -188,6 +197,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({
         content,
+        edit: options?.edit,
         terminalContext: options?.terminalContext || undefined,
         labEnv: options?.labEnv || undefined,
         locale: options?.locale || 'zh',
@@ -236,6 +246,51 @@ export const api = {
       body: JSON.stringify(input),
     });
   },
+
+  getVoiceStatus(): Promise<VoiceStatusResponse> {
+    return requestJson('/api/voice/status');
+  },
+
+  saveVoiceConfig(input: VoiceConfigInput): Promise<VoiceStatusResponse> {
+    return requestJson('/api/voice/config', {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    });
+  },
+
+  clearVoiceConfig(): Promise<VoiceStatusResponse> {
+    return requestJson('/api/voice/config', {
+      method: 'DELETE',
+    });
+  },
+
+  async transcribeVoice(
+    audioBlob: Blob,
+    language?: Locale,
+  ): Promise<VoiceTranscribeResponse> {
+    const form = new FormData();
+    const ext = audioBlob.type.includes('mp4')
+      ? 'm4a'
+      : audioBlob.type.includes('ogg')
+        ? 'ogg'
+        : audioBlob.type.includes('wav')
+          ? 'wav'
+          : 'webm';
+    form.append('audio', audioBlob, `recording.${ext}`);
+    if (language) {
+      form.append('language', language);
+    }
+    const res = await fetch('/api/voice/transcribe', {
+      method: 'POST',
+      credentials: 'same-origin',
+      body: form,
+    });
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+      throw new ApiError(res.status, data.error || data.message || `HTTP ${res.status}`);
+    }
+    return (await res.json()) as VoiceTranscribeResponse;
+  },
 };
 
 export function subscribeSessionEvents(
@@ -251,6 +306,7 @@ export function subscribeSessionEvents(
     'connected',
     'status',
     'session_info',
+    'history_edited',
     'turn_start',
     'turn_snapshot',
     'thinking_delta',

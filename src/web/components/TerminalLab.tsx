@@ -5,6 +5,9 @@ import {
   useImperativeHandle,
   useRef,
   useState,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+  type TouchEvent as ReactTouchEvent,
 } from 'react';
 import { Terminal as XTerm } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
@@ -20,7 +23,10 @@ import {
   Play,
   RotateCcw,
   SendToBack,
+  SquareSplitHorizontal,
+  SquareSplitVertical,
   TerminalSquare,
+  X,
 } from 'lucide-react';
 import {
   checkSupport,
@@ -28,6 +34,7 @@ import {
   fetchRoutes,
   resetDataDisk,
   type KernelHandle,
+  type Pty,
   type SupportReport,
 } from 'unkernel/web';
 import type {
@@ -43,6 +50,16 @@ import {
 import { api } from '../api.js';
 import { MESSAGES } from '../i18n.js';
 import { XTERM_THEMES } from '../theme.js';
+import {
+  getNextActivePaneId,
+  listPaneIds,
+  MAX_TERMINAL_PANES,
+  removePaneNode,
+  splitPaneNode,
+  updateSplitRatio,
+  type SplitDirection,
+  type TerminalLayoutNode,
+} from '../utils/terminalLayout.js';
 
 export type LabDistroChoice = 'alpine' | 'base';
 
@@ -76,6 +93,34 @@ type BootState =
   | 'unsupported'
   | 'error';
 
+interface PaneRuntime {
+  id: string;
+  index: number;
+  isPrimary: boolean;
+  label: string;
+  hostEl: HTMLDivElement;
+  term: XTerm;
+  fit: FitAddon;
+  observer: ResizeObserver;
+  opened: boolean;
+  pendingOutput: Array<string | Uint8Array>;
+  pendingInput: string[];
+  dataDisp: { dispose(): void };
+  resizeDisp: { dispose(): void };
+  focusCleanup: () => void;
+  pty: Pty | null;
+  outputUnsub: (() => void) | null;
+  decoder: TextDecoder;
+  outputLines: string[];
+  partialLine: string;
+}
+
+// On phones only a deliberate tap should open the software keyboard.
+function focusOnDesktop(runtime: PaneRuntime) {
+  if (window.matchMedia('(min-width: 64rem)').matches) runtime.term.focus();
+}
+
+const PRIMARY_PANE_ID = 'pane-1';
 const DATA_DISK_NAME = 'socratic-lab-data';
 const PROBE_TOOLS = [
   'git',
@@ -109,6 +154,15 @@ function stripAnsi(input: string): string {
     .replace(/\r/g, '');
 }
 
+function getCurrentXtermTheme() {
+  const mode =
+    typeof document !== 'undefined' &&
+    document.documentElement.getAttribute('data-theme') === 'light'
+      ? 'light'
+      : 'dark';
+  return { ...XTERM_THEMES[mode] };
+}
+
 export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
   function TerminalLab(
     {
@@ -123,14 +177,14 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
     ref,
   ) {
     const t = MESSAGES[locale];
-    const containerRef = useRef<HTMLDivElement | null>(null);
-    const termRef = useRef<XTerm | null>(null);
-    const fitRef = useRef<FitAddon | null>(null);
+
+    const panesRef = useRef<Map<string, PaneRuntime>>(new Map());
+    const layoutRef = useRef<TerminalLayoutNode>({ type: 'pane', id: PRIMARY_PANE_ID });
+    const activePaneIdRef = useRef<string>(PRIMARY_PANE_ID);
+    const nextPaneSeqRef = useRef<number>(2);
+    const nextSplitSeqRef = useRef<number>(1);
     const kernelRef = useRef<KernelHandle | null>(null);
-    const outputUnsubRef = useRef<(() => void) | null>(null);
-    const decoderRef = useRef(new TextDecoder());
-    const outputLinesRef = useRef<string[]>([]);
-    const partialLineRef = useRef('');
+    const homeDirRef = useRef<string | null>(null);
     const bootingPromiseRef = useRef<Promise<KernelHandle | null> | null>(null);
     const provisioningQueueRef = useRef<Promise<LabSetupResult>>(
       Promise.resolve({ ok: true, plan: { packages: [] } }),
@@ -139,6 +193,8 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
     const sessionIdRef = useRef<string | null>(sessionId);
     const lastWorkspaceSlugRef = useRef<string | null>(null);
     const onGuestAskTutorRef = useRef(onGuestAskTutor);
+    const onOutputLineCountChangeRef = useRef(onOutputLineCountChange);
+    const closePaneRef = useRef<(paneId: string) => void>(() => {});
     const envRef = useRef<LabEnvironmentState>({
       distro: 'alpine',
       ready: false,
@@ -150,6 +206,18 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
     localeRef.current = locale;
     sessionIdRef.current = sessionId;
     onGuestAskTutorRef.current = onGuestAskTutor;
+    onOutputLineCountChangeRef.current = onOutputLineCountChange;
+
+    const [layout, setLayout] = useState<TerminalLayoutNode>({
+      type: 'pane',
+      id: PRIMARY_PANE_ID,
+    });
+    const [activePaneId, setActivePaneId] = useState<string>(PRIMARY_PANE_ID);
+    const [paneMeta, setPaneMeta] = useState<Record<string, { index: number; label: string }>>({
+      [PRIMARY_PANE_ID]: { index: 1, label: 'console' },
+    });
+    const [draggingSplitId, setDraggingSplitId] = useState<string | null>(null);
+    const [spawningPane, setSpawningPane] = useState(false);
 
     const [distro, setDistro] = useState<LabDistroChoice>('alpine');
     const [bootState, setBootState] = useState<BootState>('idle');
@@ -161,6 +229,12 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
     const [isProvisioning, setIsProvisioning] = useState(false);
     const [distroMenuOpen, setDistroMenuOpen] = useState(false);
     const distroMenuRef = useRef<HTMLDivElement | null>(null);
+
+    layoutRef.current = layout;
+    activePaneIdRef.current = activePaneId;
+
+    const paneIds = listPaneIds(layout);
+    const paneCount = paneIds.length;
 
     useEffect(() => {
       if (!distroMenuOpen) return;
@@ -192,31 +266,524 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
       [onEnvironmentChange],
     );
 
-    const appendCapturedBytes = useCallback(
-      (bytes: Uint8Array) => {
-        const text = stripAnsi(decoderRef.current.decode(bytes, { stream: true }));
-        if (!text) return;
-        const combined = partialLineRef.current + text;
-        const parts = combined.split('\n');
-        partialLineRef.current = parts.pop() ?? '';
-        if (parts.length > 0) {
-          outputLinesRef.current.push(...parts);
-          if (outputLinesRef.current.length > 180) {
-            outputLinesRef.current = outputLinesRef.current.slice(-180);
-          }
-          onOutputLineCountChange?.(outputLinesRef.current.length);
+    const writeToPaneTerm = useCallback(
+      (runtime: PaneRuntime | undefined, data: string | Uint8Array) => {
+        if (!runtime) return;
+        if (runtime.opened) {
+          runtime.term.write(data);
+        } else {
+          runtime.pendingOutput.push(data);
         }
       },
-      [onOutputLineCountChange],
+      [],
     );
 
-    const getRecentOutput = useCallback(() => {
-      const lines = [...outputLinesRef.current];
-      if (partialLineRef.current.trim()) {
-        lines.push(partialLineRef.current);
+    const writeLineToPrimary = useCallback(
+      (line: string) => {
+        const primary = panesRef.current.get(PRIMARY_PANE_ID);
+        writeToPaneTerm(primary, `${line}\r\n`);
+      },
+      [writeToPaneTerm],
+    );
+
+    const appendPaneBytes = useCallback((runtime: PaneRuntime, bytes: Uint8Array) => {
+      const text = stripAnsi(runtime.decoder.decode(bytes, { stream: true }));
+      if (!text) return;
+      const combined = runtime.partialLine + text;
+      const parts = combined.split('\n');
+      runtime.partialLine = parts.pop() ?? '';
+      if (parts.length > 0) {
+        runtime.outputLines.push(...parts);
+        if (runtime.outputLines.length > 180) {
+          runtime.outputLines = runtime.outputLines.slice(-180);
+        }
+        if (activePaneIdRef.current === runtime.id) {
+          onOutputLineCountChangeRef.current?.(runtime.outputLines.length);
+        }
+      }
+    }, []);
+
+    const getPaneOutput = useCallback((paneId: string): string => {
+      const runtime = panesRef.current.get(paneId);
+      if (!runtime) return '';
+      const lines = [...runtime.outputLines];
+      if (runtime.partialLine.trim()) {
+        lines.push(runtime.partialLine);
       }
       return lines.slice(-90).join('\n').trim();
     }, []);
+
+    const getRecentOutput = useCallback(() => {
+      const activeOut = getPaneOutput(activePaneIdRef.current);
+      if (activeOut) return activeOut;
+      if (activePaneIdRef.current !== PRIMARY_PANE_ID) {
+        return getPaneOutput(PRIMARY_PANE_ID);
+      }
+      return '';
+    }, [getPaneOutput]);
+
+    const fitPane = useCallback((runtime: PaneRuntime | undefined) => {
+      if (!runtime || !runtime.opened) return;
+      const el = runtime.hostEl;
+      if (!el.isConnected || el.clientWidth === 0 || el.clientHeight === 0) return;
+      try {
+        runtime.fit.fit();
+        if (runtime.isPrimary) {
+          kernelRef.current?.resize(runtime.term.cols, runtime.term.rows);
+        } else {
+          runtime.pty?.resize(runtime.term.cols, runtime.term.rows);
+        }
+      } catch {
+        // Ignore fit errors when hidden or disposed
+      }
+    }, []);
+
+    const fitAllPanes = useCallback(() => {
+      requestAnimationFrame(() => {
+        for (const runtime of panesRef.current.values()) {
+          fitPane(runtime);
+        }
+      });
+    }, [fitPane]);
+
+    const focusPane = useCallback((paneId: string) => {
+      const runtime = panesRef.current.get(paneId);
+      if (!runtime) return;
+      activePaneIdRef.current = paneId;
+      setActivePaneId(paneId);
+      onOutputLineCountChangeRef.current?.(runtime.outputLines.length);
+      if (runtime.opened) {
+        runtime.term.focus();
+      }
+    }, []);
+
+    const createPaneRuntime = useCallback(
+      (id: string, index: number, isPrimary: boolean, label: string): PaneRuntime => {
+        const hostEl = document.createElement('div');
+        hostEl.className = 'h-full w-full overflow-hidden';
+
+        const term = new XTerm({
+          cursorBlink: true,
+          fontSize: 13,
+          lineHeight: 1.35,
+          fontFamily:
+            'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
+          theme: getCurrentXtermTheme(),
+          scrollback: 2500,
+        });
+
+        const fit = new FitAddon();
+        term.loadAddon(fit);
+
+        const runtime: PaneRuntime = {
+          id,
+          index,
+          isPrimary,
+          label,
+          hostEl,
+          term,
+          fit,
+          observer: new ResizeObserver(() => {
+            fitPane(runtime);
+          }),
+          opened: false,
+          pendingOutput: [],
+          pendingInput: [],
+          dataDisp: { dispose: () => {} },
+          resizeDisp: { dispose: () => {} },
+          focusCleanup: () => {},
+          pty: null,
+          outputUnsub: null,
+          decoder: new TextDecoder(),
+          outputLines: [],
+          partialLine: '',
+        };
+
+        runtime.dataDisp = term.onData((data) => {
+          if (runtime.isPrimary) {
+            kernelRef.current?.write(data);
+          } else if (runtime.pty) {
+            void runtime.pty.write(data).catch(() => {});
+          } else {
+            runtime.pendingInput.push(data);
+          }
+        });
+
+        runtime.resizeDisp = term.onResize(({ cols, rows }) => {
+          if (runtime.isPrimary) {
+            kernelRef.current?.resize(cols, rows);
+          } else {
+            runtime.pty?.resize(cols, rows);
+          }
+        });
+
+        const handleInteract = () => {
+          if (activePaneIdRef.current !== id) {
+            activePaneIdRef.current = id;
+            setActivePaneId(id);
+            onOutputLineCountChangeRef.current?.(runtime.outputLines.length);
+          }
+        };
+        hostEl.addEventListener('mousedown', handleInteract, true);
+        hostEl.addEventListener('touchstart', handleInteract, { capture: true, passive: true });
+        hostEl.addEventListener('focusin', handleInteract, true);
+        runtime.focusCleanup = () => {
+          hostEl.removeEventListener('mousedown', handleInteract, true);
+          hostEl.removeEventListener('touchstart', handleInteract, true);
+          hostEl.removeEventListener('focusin', handleInteract, true);
+        };
+
+        panesRef.current.set(id, runtime);
+        return runtime;
+      },
+      [fitPane],
+    );
+
+    const disposePaneRuntime = useCallback((runtime: PaneRuntime) => {
+      runtime.outputUnsub?.();
+      runtime.outputUnsub = null;
+      const pty = runtime.pty;
+      runtime.pty = null;
+      if (pty) {
+        void pty.close().catch(() => {});
+      }
+      runtime.observer.disconnect();
+      runtime.focusCleanup();
+      runtime.dataDisp.dispose();
+      runtime.resizeDisp.dispose();
+      runtime.term.dispose();
+      runtime.hostEl.remove();
+    }, []);
+
+    const closeAllSecondaryPanes = useCallback(() => {
+      for (const [id, runtime] of Array.from(panesRef.current.entries())) {
+        if (!runtime.isPrimary) {
+          disposePaneRuntime(runtime);
+          panesRef.current.delete(id);
+        }
+      }
+      layoutRef.current = { type: 'pane', id: PRIMARY_PANE_ID };
+      setLayout({ type: 'pane', id: PRIMARY_PANE_ID });
+      activePaneIdRef.current = PRIMARY_PANE_ID;
+      setActivePaneId(PRIMARY_PANE_ID);
+      setPaneMeta({ [PRIMARY_PANE_ID]: { index: 1, label: 'console' } });
+      fitAllPanes();
+    }, [disposePaneRuntime, fitAllPanes]);
+
+    const closePane = useCallback(
+      (paneId: string) => {
+        if (paneId === PRIMARY_PANE_ID) return;
+        const runtime = panesRef.current.get(paneId);
+        if (runtime) {
+          disposePaneRuntime(runtime);
+          panesRef.current.delete(paneId);
+        }
+
+        const prevLayout = layoutRef.current;
+        const nextActive =
+          activePaneIdRef.current === paneId
+            ? getNextActivePaneId(prevLayout, paneId) ?? PRIMARY_PANE_ID
+            : activePaneIdRef.current;
+        const nextLayout = removePaneNode(prevLayout, paneId) ?? {
+          type: 'pane',
+          id: PRIMARY_PANE_ID,
+        };
+
+        layoutRef.current = nextLayout;
+        setLayout(nextLayout);
+        setPaneMeta((prev) => {
+          if (!(paneId in prev)) return prev;
+          const copy = { ...prev };
+          delete copy[paneId];
+          return copy;
+        });
+
+        activePaneIdRef.current = nextActive;
+        setActivePaneId(nextActive);
+        const nextRuntime = panesRef.current.get(nextActive);
+        onOutputLineCountChangeRef.current?.(nextRuntime?.outputLines.length ?? 0);
+
+        requestAnimationFrame(() => {
+          for (const rt of panesRef.current.values()) {
+            fitPane(rt);
+          }
+          if (nextRuntime?.opened) {
+            focusOnDesktop(nextRuntime);
+          }
+        });
+      },
+      [disposePaneRuntime, fitPane],
+    );
+
+    closePaneRef.current = closePane;
+
+    const attachPaneHost = useCallback(
+      (paneId: string, slot: HTMLDivElement | null) => {
+        if (!slot) return;
+        const runtime = panesRef.current.get(paneId);
+        if (!runtime) return;
+
+        // React re-runs the inline ref on each render, including tutor keystrokes.
+        if (runtime.hostEl.parentElement === slot && runtime.opened) return;
+        slot.appendChild(runtime.hostEl);
+
+        if (!runtime.opened) {
+          runtime.opened = true;
+          runtime.term.open(runtime.hostEl);
+          runtime.observer.observe(runtime.hostEl);
+
+          if (runtime.isPrimary) {
+            runtime.term.writeln('\x1b[33mSocratic Lab · Unkernel Practice Lab\x1b[0m');
+            runtime.term.writeln(
+              '\x1b[90mLinux 7.x WebAssembly Kernel · AI Auto-Provisioned Alpine + `tutor` command\x1b[0m',
+            );
+            runtime.term.writeln('');
+          }
+
+          if (runtime.pendingOutput.length > 0) {
+            for (const chunk of runtime.pendingOutput) {
+              runtime.term.write(chunk);
+            }
+            runtime.pendingOutput = [];
+          }
+        }
+
+        requestAnimationFrame(() => fitPane(runtime));
+      },
+      [fitPane],
+    );
+
+    // Initialize primary pane runtime + global theme observer once on mount
+    if (!panesRef.current.has(PRIMARY_PANE_ID) && typeof document !== 'undefined') {
+      createPaneRuntime(PRIMARY_PANE_ID, 1, true, 'console');
+    }
+
+    useEffect(() => {
+      if (!panesRef.current.has(PRIMARY_PANE_ID)) {
+        createPaneRuntime(PRIMARY_PANE_ID, 1, true, 'console');
+      }
+
+      const themeObserver = new MutationObserver(() => {
+        const nextTheme = getCurrentXtermTheme();
+        for (const runtime of panesRef.current.values()) {
+          runtime.term.options.theme = nextTheme;
+        }
+      });
+      themeObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['data-theme'],
+      });
+
+      const currentPanes = panesRef.current;
+
+      return () => {
+        themeObserver.disconnect();
+        for (const runtime of currentPanes.values()) {
+          disposePaneRuntime(runtime);
+        }
+        currentPanes.clear();
+        void kernelRef.current?.stop();
+        kernelRef.current = null;
+      };
+    }, [createPaneRuntime, disposePaneRuntime]);
+
+    // Re-fit all panes when panel becomes visible
+    useEffect(() => {
+      if (visible) {
+        fitAllPanes();
+      }
+    }, [visible, fitAllPanes]);
+
+    const handleSplitPane = useCallback(
+      async (targetPaneId: string, direction: SplitDirection) => {
+        const vm = kernelRef.current;
+        if (!vm || bootState !== 'ready' || spawningPane) return;
+        const currentIds = listPaneIds(layoutRef.current);
+        if (currentIds.length >= MAX_TERMINAL_PANES) return;
+
+        const usedIndices = new Set(
+          Array.from(panesRef.current.values()).map((r) => r.index),
+        );
+        let paneIndex = 2;
+        while (usedIndices.has(paneIndex)) paneIndex += 1;
+
+        const newPaneId = `pane-${nextPaneSeqRef.current++}`;
+        const splitId = `split-${nextSplitSeqRef.current++}`;
+
+        const runtime = createPaneRuntime(newPaneId, paneIndex, false, 'shell');
+        const nextLayout = splitPaneNode(
+          layoutRef.current,
+          targetPaneId,
+          newPaneId,
+          direction,
+          splitId,
+          0.5,
+        );
+        layoutRef.current = nextLayout;
+        setLayout(nextLayout);
+        setPaneMeta((prev) => ({
+          ...prev,
+          [newPaneId]: { index: paneIndex, label: 'shell' },
+        }));
+        activePaneIdRef.current = newPaneId;
+        setActivePaneId(newPaneId);
+        onOutputLineCountChangeRef.current?.(0);
+        setSpawningPane(true);
+
+        const slug = getSessionWorkspaceSlug(sessionIdRef.current);
+        const desiredCwd = homeDirRef.current
+          ? `${homeDirRef.current}/labs/${slug}`
+          : undefined;
+
+        try {
+          if (desiredCwd) {
+            await vm.exec('sh', ['-c', `mkdir -p "$HOME/labs/${slug}"`], { timeout: 5000 }).catch(() => {});
+          }
+
+          let pty: Pty;
+          try {
+            pty = await vm.spawn(undefined, undefined, {
+              cols: Math.max(20, runtime.term.cols || 80),
+              rows: Math.max(6, runtime.term.rows || 24),
+              ...(desiredCwd ? { cwd: desiredCwd } : {}),
+            });
+          } catch {
+            pty = await vm.spawn(undefined, undefined, {
+              cols: Math.max(20, runtime.term.cols || 80),
+              rows: Math.max(6, runtime.term.rows || 24),
+            });
+            void pty.write(`cd "$HOME/labs/${slug}" 2>/dev/null; clear\n`).catch(() => {});
+          }
+
+          // Pane might have been closed before spawn resolved
+          if (!panesRef.current.has(newPaneId) || kernelRef.current !== vm) {
+            void pty.close().catch(() => {});
+            return;
+          }
+
+          runtime.pty = pty;
+          const ptsLabel = `pts/${pty.pts}`;
+          runtime.label = ptsLabel;
+          setPaneMeta((prev) =>
+            prev[newPaneId]
+              ? { ...prev, [newPaneId]: { index: paneIndex, label: ptsLabel } }
+              : prev,
+          );
+
+          if (runtime.pendingInput.length > 0) {
+            const queued = runtime.pendingInput.join('');
+            runtime.pendingInput = [];
+            void pty.write(queued).catch(() => {});
+          }
+
+          const reader = pty.output.getReader();
+          let active = true;
+          runtime.outputUnsub = () => {
+            active = false;
+            void reader.cancel().catch(() => {});
+          };
+
+          void (async () => {
+            try {
+              while (active) {
+                const { value, done } = await reader.read();
+                if (done || !active) break;
+                if (value) {
+                  writeToPaneTerm(runtime, value);
+                  appendPaneBytes(runtime, value);
+                }
+              }
+            } catch {
+              // Stream closed on pty exit/close
+            }
+          })();
+
+          void pty.ended
+            .then((end) => {
+              if (end.type !== 'closed' && panesRef.current.has(newPaneId)) {
+                closePaneRef.current(newPaneId);
+              }
+            })
+            .catch(() => {
+              if (panesRef.current.has(newPaneId)) {
+                closePaneRef.current(newPaneId);
+              }
+            });
+
+          fitAllPanes();
+          if (runtime.opened && activePaneIdRef.current === newPaneId) {
+            focusOnDesktop(runtime);
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          writeLineToPrimary(`\r\n\x1b[31m[Split Pane] Failed to spawn shell: ${msg}\x1b[0m`);
+          closePaneRef.current(newPaneId);
+        } finally {
+          setSpawningPane(false);
+        }
+      },
+      [
+        appendPaneBytes,
+        bootState,
+        createPaneRuntime,
+        fitAllPanes,
+        spawningPane,
+        writeLineToPrimary,
+        writeToPaneTerm,
+      ],
+    );
+
+    const startSplitDrag = useCallback(
+      (
+        splitId: string,
+        direction: SplitDirection,
+        containerEl: HTMLDivElement | null,
+      ) => {
+        if (!containerEl) return;
+        setDraggingSplitId(splitId);
+
+        const updateFromPoint = (clientX: number, clientY: number) => {
+          const rect = containerEl.getBoundingClientRect();
+          const rawRatio =
+            direction === 'vertical'
+              ? rect.height > 0
+                ? (clientY - rect.top) / rect.height
+                : 0.5
+              : rect.width > 0
+                ? (clientX - rect.left) / rect.width
+                : 0.5;
+          setLayout((prev) => updateSplitRatio(prev, splitId, rawRatio));
+        };
+
+        const handleMouseMove = (ev: MouseEvent) => {
+          updateFromPoint(ev.clientX, ev.clientY);
+        };
+        const handleTouchMove = (ev: TouchEvent) => {
+          const touch = ev.touches[0];
+          if (touch) updateFromPoint(touch.clientX, touch.clientY);
+        };
+        const stopDrag = () => {
+          setDraggingSplitId(null);
+          document.body.style.cursor = '';
+          document.body.style.userSelect = '';
+          window.removeEventListener('mousemove', handleMouseMove);
+          window.removeEventListener('mouseup', stopDrag);
+          window.removeEventListener('touchmove', handleTouchMove);
+          window.removeEventListener('touchend', stopDrag);
+          window.removeEventListener('touchcancel', stopDrag);
+          fitAllPanes();
+        };
+
+        document.body.style.cursor = direction === 'vertical' ? 'row-resize' : 'col-resize';
+        document.body.style.userSelect = 'none';
+        window.addEventListener('mousemove', handleMouseMove);
+        window.addEventListener('mouseup', stopDrag);
+        window.addEventListener('touchmove', handleTouchMove, { passive: true });
+        window.addEventListener('touchend', stopDrag);
+        window.addEventListener('touchcancel', stopDrag);
+      },
+      [fitAllPanes],
+    );
 
     const probeDiskFree = useCallback(
       async (vm: KernelHandle): Promise<void> => {
@@ -230,7 +797,6 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
             .filter(Boolean);
           const dataLine = lines[lines.length - 1] || '';
           const parts = dataLine.split(/\s+/);
-          // BusyBox/Alpine df -h columns: Filesystem Size Used Available Use% Mounted
           if (parts.length >= 5) {
             const avail = parts[3];
             const pctMatch = /(\d+)%/.exec(parts[4]);
@@ -244,6 +810,16 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
       },
       [publishEnv],
     );
+
+    const probeHomeDir = useCallback(async (vm: KernelHandle): Promise<void> => {
+      try {
+        const res = await vm.exec('sh', ['-c', 'printf %s "$HOME"'], { timeout: 4000 });
+        const home = res.stdout.trim();
+        homeDirRef.current = home.startsWith('/') ? home : null;
+      } catch {
+        homeDirRef.current = null;
+      }
+    }, []);
 
     const syncSessionWorkspace = useCallback(
       async (vm: KernelHandle, targetSessionId: string | null, announce = true) => {
@@ -259,7 +835,7 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
           const hadPrev = lastWorkspaceSlugRef.current !== null;
           lastWorkspaceSlugRef.current = slug;
           if (announce && hadPrev) {
-            termRef.current?.writeln(
+            writeLineToPrimary(
               `\r\n\x1b[90m─── ${
                 localeRef.current === 'zh' ? '已切换会话工作区' : 'Workspace'
               }: ${dir} ───\x1b[0m`,
@@ -268,7 +844,7 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
           vm.write(`cd "$HOME/labs/${slug}"\n`);
         }
       },
-      [publishEnv],
+      [publishEnv, writeLineToPrimary],
     );
 
     const probeInstalledTools = useCallback(
@@ -290,106 +866,14 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
       [publishEnv],
     );
 
-    // Initialize xterm.js once
-    useEffect(() => {
-      const el = containerRef.current;
-      if (!el) return;
-
-      const term = new XTerm({
-        cursorBlink: true,
-        fontSize: 13,
-        lineHeight: 1.35,
-        fontFamily:
-          'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
-        theme: {
-          ...XTERM_THEMES[
-            document.documentElement.getAttribute('data-theme') === 'light'
-              ? 'light'
-              : 'dark'
-          ],
-        },
-        scrollback: 2500,
-      });
-
-      // Live-switch the terminal palette when the app theme toggles
-      const themeObserver = new MutationObserver(() => {
-        const mode =
-          document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
-        term.options.theme = { ...XTERM_THEMES[mode] };
-      });
-      themeObserver.observe(document.documentElement, {
-        attributes: true,
-        attributeFilter: ['data-theme'],
-      });
-
-      const fit = new FitAddon();
-      term.loadAddon(fit);
-      term.open(el);
-      fit.fit();
-
-      term.writeln('\x1b[33mSocratic Lab · Unkernel Practice Lab\x1b[0m');
-      term.writeln(
-        '\x1b[90mLinux 7.x WebAssembly Kernel · AI Auto-Provisioned Alpine + `tutor` command\x1b[0m',
-      );
-      term.writeln('');
-
-      const dataDisp = term.onData((data) => {
-        kernelRef.current?.write(data);
-      });
-
-      const resizeDisp = term.onResize(({ cols, rows }) => {
-        kernelRef.current?.resize(cols, rows);
-      });
-
-      termRef.current = term;
-      fitRef.current = fit;
-
-      const observer = new ResizeObserver(() => {
-        if (!termRef.current || !el.isConnected || el.clientWidth === 0 || el.clientHeight === 0) {
-          return;
-        }
-        try {
-          fit.fit();
-        } catch {
-          // Ignore fit errors when hidden or disposed
-        }
-      });
-      observer.observe(el);
-
-      return () => {
-        themeObserver.disconnect();
-        observer.disconnect();
-        dataDisp.dispose();
-        resizeDisp.dispose();
-        outputUnsubRef.current?.();
-        void kernelRef.current?.stop();
-        kernelRef.current = null;
-        term.dispose();
-        termRef.current = null;
-        fitRef.current = null;
-      };
-    }, []);
-
-    // Re-fit when panel becomes visible
-    useEffect(() => {
-      if (visible && fitRef.current) {
-        const id = requestAnimationFrame(() => {
-          try {
-            fitRef.current?.fit();
-            if (termRef.current && kernelRef.current) {
-              kernelRef.current.resize(termRef.current.cols, termRef.current.rows);
-            }
-          } catch {
-            // ignore
-          }
-        });
-        return () => cancelAnimationFrame(id);
-      }
-    }, [visible]);
-
     const stopKernel = useCallback(async () => {
-      outputUnsubRef.current?.();
-      outputUnsubRef.current = null;
+      closeAllSecondaryPanes();
+      const primary = panesRef.current.get(PRIMARY_PANE_ID);
+      if (primary) {
+        primary.outputUnsub?.();
+        primary.outputUnsub = null;
+      }
+      homeDirRef.current = null;
       const existing = kernelRef.current;
       kernelRef.current = null;
       if (existing) {
@@ -400,7 +884,7 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
           // ignore
         }
       }
-    }, []);
+    }, [closeAllSecondaryPanes]);
 
     const bootKernel = useCallback(
       async (chosenDistro: LabDistroChoice): Promise<KernelHandle | null> => {
@@ -419,7 +903,6 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
           });
           await stopKernel();
 
-          const term = termRef.current;
           setBootState('checking');
           setStatusNote(
             localeRef.current === 'zh'
@@ -432,9 +915,9 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
           if (!report.ok) {
             setBootState('unsupported');
             setStatusNote(MESSAGES[localeRef.current].labUnsupported);
-            term?.writeln('\x1b[31mUnkernel cannot boot in this browser:\x1b[0m');
+            writeLineToPrimary('\x1b[31mUnkernel cannot boot in this browser:\x1b[0m');
             for (const p of report.problems) {
-              term?.writeln(`  - ${p}`);
+              writeLineToPrimary(`  - ${p}`);
             }
             return null;
           }
@@ -454,7 +937,7 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
               distroUrl = prep.url;
             } catch (err) {
               const msg = err instanceof Error ? err.message : String(err);
-              term?.writeln(
+              writeLineToPrimary(
                 `\x1b[33m[Fallback] Alpine image unavailable (${msg}); booting offline Base Linux...\x1b[0m`,
               );
               activeDistro = 'base';
@@ -504,8 +987,8 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
               const contextOutput = piped || getRecentOutput();
               onGuestAskTutorRef.current(question, contextOutput);
               return localeRef.current === 'zh'
-                ? '[Socratic Lab] 已发送给左侧苏格拉底导师。\n'
-                : '[Socratic Lab] Sent to Socratic Tutor.\n';
+                ? '[Socratic Lab] 已发送给左侧导师。\n'
+                : '[Socratic Lab] Sent to tutor.\n';
             },
           };
 
@@ -563,30 +1046,35 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
             setBootState('error');
             setErrorDetail(msg);
             setStatusNote(MESSAGES[localeRef.current].labError);
-            term?.writeln(`\r\n\x1b[31mUnkernel boot error: ${msg}\x1b[0m`);
+            writeLineToPrimary(`\r\n\x1b[31mUnkernel boot error: ${msg}\x1b[0m`);
             return null;
           }
 
           kernelRef.current = vm;
-          outputLinesRef.current = [];
-          partialLineRef.current = '';
-          onOutputLineCountChange?.(0);
+          const primary = panesRef.current.get(PRIMARY_PANE_ID);
+          if (primary) {
+            primary.outputLines = [];
+            primary.partialLine = '';
+          }
+          onOutputLineCountChangeRef.current?.(0);
 
           const reader = vm.output.getReader();
           let active = true;
-          outputUnsubRef.current = () => {
-            active = false;
-            void reader.cancel().catch(() => {});
-          };
+          if (primary) {
+            primary.outputUnsub = () => {
+              active = false;
+              void reader.cancel().catch(() => {});
+            };
+          }
 
           void (async () => {
             try {
               while (active) {
                 const { value, done } = await reader.read();
                 if (done || !active) break;
-                if (value) {
-                  termRef.current?.write(value);
-                  appendCapturedBytes(value);
+                if (value && primary) {
+                  writeToPaneTerm(primary, value);
+                  appendPaneBytes(primary, value);
                 }
               }
             } catch {
@@ -594,17 +1082,18 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
             }
           })();
 
-          if (termRef.current) {
-            vm.resize(termRef.current.cols, termRef.current.rows);
+          if (primary?.opened) {
+            vm.resize(primary.term.cols, primary.term.rows);
           }
 
           void vm.exited.then((res) => {
             if (kernelRef.current === vm) {
               kernelRef.current = null;
+              closeAllSecondaryPanes();
               setBootState('idle');
               setStatusNote(`Kernel exited (${res.kind}, code ${res.code})`);
               publishEnv({ ready: false });
-              termRef.current?.writeln(
+              writeLineToPrimary(
                 `\r\n\x1b[33m[Linux kernel exited: ${res.kind}, code ${res.code}]\x1b[0m`,
               );
             }
@@ -623,7 +1112,7 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
             }
 
             const existingTools = await probeInstalledTools(vm);
-            await probeDiskFree(vm);
+            await Promise.all([probeDiskFree(vm), probeHomeDir(vm)]);
             lastWorkspaceSlugRef.current = null;
             await syncSessionWorkspace(vm, sessionIdRef.current, false);
             publishEnv({
@@ -643,7 +1132,7 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
             );
           } else {
             const tools = await probeInstalledTools(vm);
-            await probeDiskFree(vm);
+            await Promise.all([probeDiskFree(vm), probeHomeDir(vm)]);
             lastWorkspaceSlugRef.current = null;
             await syncSessionWorkspace(vm, sessionIdRef.current, false);
             publishEnv({
@@ -670,14 +1159,17 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
         return promise;
       },
       [
-        appendCapturedBytes,
+        appendPaneBytes,
+        closeAllSecondaryPanes,
         getRecentOutput,
-        onOutputLineCountChange,
         probeDiskFree,
+        probeHomeDir,
         probeInstalledTools,
         publishEnv,
         stopKernel,
         syncSessionWorkspace,
+        writeLineToPrimary,
+        writeToPaneTerm,
       ],
     );
 
@@ -741,7 +1233,7 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
               ? `AI 自动配置环境: ${summary}...`
               : `AI provisioning: ${summary}...`,
           );
-          termRef.current?.writeln(
+          writeLineToPrimary(
             `\r\n\x1b[36m[AI Auto-Setup] ${summary}${
               validPkgs.length > 0 ? ` (${validPkgs.join(' ')})` : ''
             }\x1b[0m`,
@@ -771,16 +1263,16 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
               const stderr = (res.stderr || '').trim().slice(-2400);
               const stdout = (res.stdout || '').trim().slice(-1200);
               const detail = stderr || stdout || `exit ${res.exitCode}`;
-              let diskFree: string | undefined;
+              let diskFreeText: string | undefined;
               try {
                 const df = await vm.exec('sh', ['-c', 'df -h / /home 2>/dev/null || df -h'], {
                   timeout: 5000,
                 });
-                diskFree = df.stdout.trim();
+                diskFreeText = df.stdout.trim();
               } catch {
                 // ignore
               }
-              termRef.current?.writeln(`\x1b[31m[AI Auto-Setup] failed: ${detail}\x1b[0m`);
+              writeLineToPrimary(`\x1b[31m[AI Auto-Setup] failed: ${detail}\x1b[0m`);
               setStatusNote(
                 localeRef.current === 'zh'
                   ? `环境配置失败 (exit ${res.exitCode}) · 正在交由 AI 分析`
@@ -793,7 +1285,7 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
                 stdout,
                 stderr,
                 error: detail,
-                diskFree,
+                diskFree: diskFreeText,
               };
             }
 
@@ -801,7 +1293,7 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
             const found = await probeInstalledTools(vm);
             await probeDiskFree(vm);
 
-            termRef.current?.writeln(
+            writeLineToPrimary(
               `\x1b[32m[AI Auto-Setup] ${
                 localeRef.current === 'zh'
                   ? '依赖与练习环境已就绪！（已持久化保存）'
@@ -818,26 +1310,26 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
             return { ok: true, plan, exitCode: 0 };
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);
-            let diskFree: string | undefined;
+            let diskFreeText: string | undefined;
             try {
               const df = await vm.exec('sh', ['-c', 'df -h / /home 2>/dev/null || df -h'], {
                 timeout: 5000,
               });
-              diskFree = df.stdout.trim();
+              diskFreeText = df.stdout.trim();
             } catch {
               // ignore
             }
-            termRef.current?.writeln(`\x1b[31m[AI Auto-Setup] ${msg}\x1b[0m`);
+            writeLineToPrimary(`\x1b[31m[AI Auto-Setup] ${msg}\x1b[0m`);
             setStatusNote(
               localeRef.current === 'zh'
-                ? `环境配置异常 · 正在交由 AI 分析`
-                : `Auto-setup error · Diagnosing with AI`,
+                ? '环境配置异常 · 正在交由 AI 分析'
+                : 'Auto-setup error · Diagnosing with AI',
             );
             return {
               ok: false,
               plan,
               error: msg,
-              diskFree,
+              diskFree: diskFreeText,
             };
           } finally {
             setIsProvisioning(false);
@@ -848,7 +1340,7 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
         provisioningQueueRef.current = queued;
         return queued;
       },
-      [bootKernel, distro, probeDiskFree, probeInstalledTools],
+      [bootKernel, distro, probeDiskFree, probeInstalledTools, writeLineToPrimary],
     );
 
     const removeSessionWorkspace = useCallback(
@@ -874,7 +1366,7 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
       } catch {
         // ignore if disk wasn't created yet
       }
-      termRef.current?.writeln(
+      writeLineToPrimary(
         `\r\n\x1b[33m[Practice Lab] ${
           localeRef.current === 'zh'
             ? '持久化磁盘已清空，正在重新启动...'
@@ -882,7 +1374,24 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
         }\x1b[0m`,
       );
       void bootKernel(distro);
-    }, [bootKernel, distro, stopKernel]);
+    }, [bootKernel, distro, stopKernel, writeLineToPrimary]);
+
+    const writeToActivePane = useCallback((text: string) => {
+      const active =
+        panesRef.current.get(activePaneIdRef.current) ??
+        panesRef.current.get(PRIMARY_PANE_ID);
+      if (!active) return;
+      if (active.isPrimary) {
+        kernelRef.current?.write(text);
+      } else if (active.pty) {
+        void active.pty.write(text).catch(() => {});
+      } else {
+        active.pendingInput.push(text);
+      }
+      if (active.opened) {
+        focusOnDesktop(active);
+      }
+    }, []);
 
     useImperativeHandle(
       ref,
@@ -896,8 +1405,7 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
           }
           const normalized = command.replace(/\r\n/g, '\n').trim();
           if (!normalized) return;
-          vm.write(`${normalized}\n`);
-          termRef.current?.focus();
+          writeToActivePane(`${normalized}\n`);
         },
         provisionPlan,
         removeSessionWorkspace,
@@ -905,7 +1413,12 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
         getRecentOutput,
         getEnvironment: () => envRef.current,
         focus() {
-          termRef.current?.focus();
+          const active =
+            panesRef.current.get(activePaneIdRef.current) ??
+            panesRef.current.get(PRIMARY_PANE_ID);
+          if (active?.opened) {
+            active.term.focus();
+          }
         },
       }),
       [
@@ -915,30 +1428,187 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
         handleResetDisk,
         provisionPlan,
         removeSessionWorkspace,
+        writeToActivePane,
       ],
     );
 
     function handleClear() {
-      termRef.current?.clear();
-      outputLinesRef.current = [];
-      partialLineRef.current = '';
-      onOutputLineCountChange?.(0);
+      const active =
+        panesRef.current.get(activePaneIdRef.current) ??
+        panesRef.current.get(PRIMARY_PANE_ID);
+      if (!active) return;
+      active.term.clear();
+      active.outputLines = [];
+      active.partialLine = '';
+      onOutputLineCountChangeRef.current?.(0);
     }
 
     function handleFreshSandbox() {
       const vm = kernelRef.current;
       if (!vm) return;
       const slug = getSessionWorkspaceSlug(sessionIdRef.current);
-      vm.write(
+      writeToActivePane(
         `rm -rf "$HOME/labs/${slug}" && mkdir -p "$HOME/labs/${slug}" && cd "$HOME/labs/${slug}" && pwd\n`,
       );
-      termRef.current?.focus();
     }
 
     function handleDistroChange(next: LabDistroChoice) {
       setDistro(next);
       void bootKernel(next);
     }
+
+    const canSplitMore = bootState === 'ready' && !spawningPane && paneCount < MAX_TERMINAL_PANES;
+
+    const renderLayoutNode = (node: TerminalLayoutNode): ReactNode => {
+      if (node.type === 'pane') {
+        const isActive = activePaneId === node.id;
+        const meta = paneMeta[node.id] ?? {
+          index: node.id === PRIMARY_PANE_ID ? 1 : 2,
+          label: node.id === PRIMARY_PANE_ID ? 'console' : 'shell',
+        };
+        const showMicroBar = paneCount > 1;
+
+        return (
+          <div
+            key={node.id}
+            onMouseDown={() => focusPane(node.id)}
+            className={`relative flex h-full w-full min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--bg-terminal)] ${
+              showMicroBar && isActive
+                ? 'ring-1 ring-inset ring-[var(--accent)]/45'
+                : ''
+            }`}
+          >
+            {showMicroBar && (
+              <div
+                className={`flex h-6 shrink-0 items-center justify-between gap-2 border-b border-[var(--hairline)] px-2 text-[11px] select-none ${
+                  isActive
+                    ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)]'
+                    : 'bg-[var(--bg-pane)]/75 text-[var(--ink-muted)]'
+                }`}
+              >
+                <div className="flex min-w-0 items-center gap-1.5 tabular-nums-mono">
+                  <span
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                      isActive ? 'bg-[var(--accent)]' : 'bg-[var(--ink-muted)]/45'
+                    }`}
+                  />
+                  <span className="font-semibold">#{meta.index}</span>
+                  <span className="truncate opacity-80">{meta.label}</span>
+                </div>
+                <div className="flex shrink-0 items-center gap-0.5">
+                  <button
+                    type="button"
+                    disabled={!canSplitMore}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void handleSplitPane(node.id, 'vertical');
+                    }}
+                    title={canSplitMore ? t.splitVertical : t.splitMaxReached}
+                    aria-label={t.splitVertical}
+                    className="ui-press inline-flex h-5 w-5 items-center justify-center rounded text-[var(--ink-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--ink-primary)] disabled:opacity-35"
+                  >
+                    <SquareSplitVertical className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canSplitMore}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void handleSplitPane(node.id, 'horizontal');
+                    }}
+                    title={canSplitMore ? t.splitHorizontal : t.splitMaxReached}
+                    aria-label={t.splitHorizontal}
+                    className="ui-press inline-flex h-5 w-5 items-center justify-center rounded text-[var(--ink-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--ink-primary)] disabled:opacity-35"
+                  >
+                    <SquareSplitHorizontal className="h-3 w-3" />
+                  </button>
+                  {node.id !== PRIMARY_PANE_ID && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        closePane(node.id);
+                      }}
+                      title={t.closePane}
+                      aria-label={t.closePane}
+                      className="ui-press inline-flex h-5 w-5 items-center justify-center rounded text-[var(--ink-muted)] hover:bg-[var(--status-err-bg)] hover:text-[var(--status-err-ink)]"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div
+              ref={(slot) => attachPaneHost(node.id, slot)}
+              className="min-h-0 min-w-0 flex-1 overflow-hidden"
+            />
+          </div>
+        );
+      }
+
+      const isVertical = node.direction === 'vertical';
+      const firstPct = `${(node.ratio * 100).toFixed(2)}%`;
+      const secondPct = `${((1 - node.ratio) * 100).toFixed(2)}%`;
+      const isDragging = draggingSplitId === node.id;
+
+      return (
+        <div
+          key={node.id}
+          className={`flex h-full w-full min-h-0 min-w-0 overflow-hidden ${
+            isVertical ? 'flex-col' : 'flex-row'
+          }`}
+        >
+          <div
+            style={isVertical ? { height: firstPct } : { width: firstPct }}
+            className="min-h-0 min-w-0 shrink-0 overflow-hidden"
+          >
+            {renderLayoutNode(node.first)}
+          </div>
+
+          <div
+            role="separator"
+            aria-orientation={isVertical ? 'horizontal' : 'vertical'}
+            onMouseDown={(e: ReactMouseEvent<HTMLDivElement>) => {
+              e.preventDefault();
+              startSplitDrag(
+                node.id,
+                node.direction,
+                e.currentTarget.parentElement as HTMLDivElement | null,
+              );
+            }}
+            onTouchStart={(e: ReactTouchEvent<HTMLDivElement>) => {
+              startSplitDrag(
+                node.id,
+                node.direction,
+                e.currentTarget.parentElement as HTMLDivElement | null,
+              );
+            }}
+            className={`group relative shrink-0 bg-[var(--hairline-strong)] transition-colors ${
+              isVertical ? 'h-px w-full cursor-row-resize' : 'h-full w-px cursor-col-resize'
+            }`}
+          >
+            <div
+              className={`absolute z-10 transition-colors duration-150 ${
+                isVertical ? 'inset-x-0 -top-1 -bottom-1' : 'inset-y-0 -right-1 -left-1'
+              } ${
+                isDragging
+                  ? 'bg-[var(--accent)]/55'
+                  : 'bg-transparent group-hover:bg-[var(--accent)]/30'
+              }`}
+            />
+          </div>
+
+          <div
+            style={isVertical ? { height: secondPct } : { width: secondPct }}
+            className="min-h-0 min-w-0 flex-1 overflow-hidden"
+          >
+            {renderLayoutNode(node.second)}
+          </div>
+        </div>
+      );
+    };
 
     const statusDotColor =
       bootState === 'ready' && !isProvisioning
@@ -1040,8 +1710,19 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
             </div>
           </div>
 
-          {/* Quiet Ghost Icon Group + Send to Tutor Pill */}
+          {/* Quiet Ghost Icon Group + Split Button + Send to Tutor Pill */}
           <div className="flex shrink-0 items-center gap-0.5">
+            <button
+              type="button"
+              disabled={!canSplitMore}
+              onClick={() => void handleSplitPane(activePaneIdRef.current, 'vertical')}
+              className="ui-press inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)] disabled:opacity-40"
+              title={paneCount >= MAX_TERMINAL_PANES ? t.splitMaxReached : t.splitVertical}
+              aria-label={t.splitVertical}
+            >
+              <SquareSplitVertical className="h-3.5 w-3.5" />
+            </button>
+
             <button
               type="button"
               onClick={() => void bootKernel(distro)}
@@ -1153,8 +1834,8 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
           </div>
         )}
 
-        {/* xterm.js mount point */}
-        <div ref={containerRef} className="min-h-0 flex-1 overflow-hidden" />
+        {/* Multi-pane tmux-like xterm.js workspace */}
+        <div className="min-h-0 flex-1 overflow-hidden">{renderLayoutNode(layout)}</div>
 
         {/* Guest `tutor` command hint footer (aligned h-9 with Sidebar footer, formatted code pills) */}
         <div className="flex h-9 shrink-0 items-center gap-1.5 overflow-hidden border-t border-[var(--hairline)] bg-[var(--bg-pane)] px-3.5 text-xs text-[var(--ink-muted)]">

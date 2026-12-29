@@ -42,15 +42,9 @@ export function buildMarkdownExport(
     '',
     `- **${isZh ? '本地 Agent' : 'Agent'}**: \`${session.agentId}\`${session.modelId ? ` (\`${session.modelId}\`)` : ''}`,
     `- **${isZh ? '教学模式' : 'Mode'}**: ${
-      session.tutorMode === 'socratic'
-        ? isZh
-          ? '苏格拉底引导'
-          : 'Socratic'
-        : isZh
-          ? '直接问答'
-          : 'Direct'
+      session.activeTutorId === 'feynman' ? (isZh ? '费曼讲解' : 'Feynman') : isZh ? '苏格拉底引导' : 'Socratic'
     }`,
-    ...(depthLabel && session.tutorMode === 'socratic'
+    ...(depthLabel
       ? [`- **${isZh ? '理解深度' : 'Depth'}**: ${depthLabel}`]
       : []),
     `- **${isZh ? '导出时间' : 'Exported'}**: ${new Date().toISOString()}`,
@@ -79,7 +73,7 @@ export function buildMarkdownExport(
         ? isZh
           ? '学习者'
           : 'Learner'
-        : isZh
+        : msg.tutorId === 'feynman' ? (isZh ? '费曼导师' : 'Feynman') : isZh
           ? '苏格拉底导师'
           : 'Socratic Tutor';
     lines.push(`### ${roleLabel}`, '');

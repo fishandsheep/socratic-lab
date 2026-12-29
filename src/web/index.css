@@ -236,15 +236,32 @@
 
 @layer base {
   html,
-  body,
-  #root {
+  body {
     height: 100%;
+    margin: 0;
+    padding: 0;
     overflow: hidden;
+    overscroll-behavior: none;
     background-color: var(--bg-canvas);
     color: var(--ink-primary);
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+
+  #root {
+    height: 100%;
+    overflow: hidden;
+    background-color: var(--bg-canvas);
+  }
+
+  :root[data-touch-mobile='true'] #root {
+    position: fixed;
+    top: var(--vvh-offset-top, 0px);
+    left: 0;
+    right: 0;
+    bottom: auto;
+    height: var(--vvh, 100dvh);
   }
 
   ::selection {
@@ -513,22 +530,30 @@
 .socratic-md table {
   width: 100%;
   border-collapse: collapse;
-  margin: 0.75rem 0;
-  font-size: 0.875rem;
+  margin: 0;
+  font-size: 0.85rem;
+  line-height: 1.5;
   font-variant-numeric: tabular-nums;
 }
 
 .socratic-md th,
 .socratic-md td {
   border-bottom: 1px solid var(--hairline);
-  padding: 0.48rem 0.7rem;
+  padding: 0.5rem 0.75rem;
   text-align: left;
+  vertical-align: top;
+  overflow-wrap: break-word;
+}
+
+.socratic-md tbody tr:last-child td {
+  border-bottom: 0;
 }
 
 .socratic-md th {
   background: var(--bg-surface);
   color: var(--ink-primary);
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .socratic-md :not(pre) > code {
@@ -538,10 +563,12 @@
   font-size: 0.85em;
   color: var(--inline-code-ink);
   font-family: var(--font-mono);
+  overflow-wrap: anywhere;
 }
 
 .socratic-md pre {
   margin: 0;
+  max-width: 100%;
   padding: 0.85rem 1rem;
   overflow-x: auto;
   background: var(--bg-code);
@@ -675,5 +702,22 @@
     animation: none;
     background: none;
     color: var(--ink-secondary);
+  }
+}
+
+@media (width < 64rem) {
+  .mobile-pane {
+    position: absolute;
+    inset: 0;
+    translate: calc(var(--pane-x, 0%) + var(--drag-x, 0px)) 0;
+  }
+
+  .mobile-lab { left: 100%; right: -100%; }
+  [data-pane='terminal'] { --pane-x: -100%; }
+
+  @media (prefers-reduced-motion: no-preference) {
+    [data-pane]:not([data-dragging]) > .mobile-pane {
+      transition: translate 260ms cubic-bezier(.22, .8, .25, 1);
+    }
   }
 }

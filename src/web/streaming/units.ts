@@ -170,6 +170,7 @@ export class PacedBuffer {
   private revealedChars = 0;
   private frontChars = 0;
   private drainRate = 0;
+  private drainSeconds = 0.24;
   private doneElapsedSec = 0;
 
   constructor(unit: StreamUnit, speed = 110) {
@@ -211,8 +212,11 @@ export class PacedBuffer {
       this.doneElapsedSec = 0;
       const total = Array.from(text).length;
       const remaining = Math.max(0, total - this.revealedChars);
-      // Guarantee remaining backlog finishes within ~0.3s
-      this.drainRate = Math.max(this.speed, remaining / 0.24);
+      // Pace a single large final batch separately from an already visible stream.
+      this.drainSeconds = this.unit === 'word' && this.revealedChars === 0
+        ? Math.min(1.1, Math.max(0.24, remaining / 420))
+        : 0.24;
+      this.drainRate = Math.max(this.speed, remaining / this.drainSeconds);
     }
   }
 
@@ -245,7 +249,7 @@ export class PacedBuffer {
 
     if (this.isDone) {
       this.doneElapsedSec += dtSec;
-      const timeLeft = Math.max(0.05, 0.28 - this.doneElapsedSec);
+      const timeLeft = Math.max(0.05, this.drainSeconds + 0.04 - this.doneElapsedSec);
       const totalRemaining = Math.max(0, totalChars + frontTailChars - this.frontChars);
       const targetRate = Math.max(this.drainRate, this.speed, totalRemaining / timeLeft);
       this.rate += (targetRate - this.rate) * Math.min(1, dtSec * 14);

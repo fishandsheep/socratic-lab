@@ -1,3 +1,4 @@
+import { DatabaseSync } from 'node:sqlite';
 import { describe, it, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -102,6 +103,154 @@ describe('Socratic Lab backend', () => {
 
   after(() => {
     rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it('migrates old sessions and replies to Socrates idempotently', () => {
+    const path = join(tempDir, 'legacy-tutor.db');
+    const store = new LearningStore(path);
+    const { id } = store.createSession({ agentId: 'antigravity' });
+    store.addMessage({ sessionId: id, role: 'assistant', content: 'Original' });
+    store.close();
+    const db = new DatabaseSync(path);
+    db.exec(`
+      ALTER TABLE sessions DROP COLUMN tutor_selection;
+      ALTER TABLE sessions DROP COLUMN active_tutor;
+      ALTER TABLE sessions DROP COLUMN tutor_reason;
+      ALTER TABLE messages DROP COLUMN tutor_id;
+    `);
+    db.close();
+    for (let i = 0; i < 2; i++) {
+      const restored = new LearningStore(path);
+      assert.equal(restored.getSession(id)?.activeTutorId, 'socrates');
+      assert.equal(restored.listMessages(id)[0].tutorId, 'socrates');
+      restored.close();
+    }
+  });
+
+  it('prefers low on OpenCode, honors explicit effort and falls back to low when thinking is off', async () => {
+    const store = new LearningStore(join(tempDir, 'opencode-effort.db'));
+    const adapter: AgentAdapter = { ...createStubAdapter(), id: 'opencode' };
+    const turns: Array<string | null | undefined> = [];
+    adapter.startSession = async ({ reasoningEffort }) => ({
+      remoteSessionId: 'remote',
+      currentEffort: reasoningEffort ?? 'default',
+      effortOptions: ['default', 'low', 'high'].map(id => ({ id, name: id })),
+      models: [],
+      resumed: false,
+    });
+    adapter.sendTurn = async ({ reasoningEffort, emit }) => {
+      turns.push(reasoningEffort);
+      emit({ type: 'text_delta', delta: 'Hello' });
+      return {};
+    };
+    const runner = new AgentOrchestrator(store, process.cwd(), [adapter]);
+    for (const [effort, thinking] of [[null, true], ['high', true], ['high', false]] as const) {
+      const session = store.createSession({ agentId: 'opencode', reasoningEffort: effort, thinkingEnabled: thinking });
+      const done = new Promise<void>((resolve, reject) => {
+        runner.subscribe(session.id, event => {
+          if (event.type === 'turn_done') resolve();
+          if (event.type === 'error') reject(new Error(event.message));
+        });
+      });
+      await runner.sendUserMessage({ sessionId: session.id, content: 'Explain DNS' });
+      await done;
+      assert.equal(store.getSession(session.id)?.reasoningEffort, effort ?? 'low');
+    }
+    assert.deepEqual(turns, ['low', null, 'low']);
+    store.close();
+  });
+
+  it('edits only an owned user message, discards the tail and starts a fresh remote turn', async () => {
+    const store = new LearningStore(':memory:');
+    const adapter = createStubAdapter();
+    const start = adapter.startSession;
+    let prompt = '';
+    adapter.startSession = async options => {
+      assert.equal(options.resumeRemoteSessionId, null);
+      return start(options);
+    };
+    adapter.sendTurn = async opts => {
+      prompt = opts.prompt;
+      opts.emit({ type: 'text_delta', delta: 'Replacement reply' });
+      return {};
+    };
+    const runner = new AgentOrchestrator(store, process.cwd(), [adapter]);
+    const { id } = store.createSession({ agentId: 'antigravity', depthConfirmed: true });
+    const add = (role: 'user' | 'assistant', content: string) =>
+      store.addMessage({ sessionId: id, role, content });
+    add('user', 'Kept question');
+    const kept = add('assistant', 'Kept reply');
+    const old = store.addMessage({ sessionId: id, role: 'user', content: 'Obsolete', terminalContext: 'original output' });
+    add('assistant', 'Discarded answer');
+    add('user', 'Discarded question');
+    const tail = add('assistant', 'Discarded end');
+    store.updateSession(id, { remoteSessionId: 'old-thread' });
+    const edit = (messageId: string, lastId = tail.id) => runner.sendUserMessage({
+      sessionId: id, content: 'Replacement', edit: { messageId, lastId },
+    });
+    await assert.rejects(edit(kept.id), /not found/);
+    await assert.rejects(edit(old.id, old.id), /changed/);
+    assert.equal(store.listMessages(id).length, 6);
+    const done = new Promise<void>((resolve, reject) => {
+      runner.subscribe(id, event => {
+        if (event.type === 'turn_done') resolve();
+        if (event.type === 'error') reject(new Error(event.message));
+      });
+    });
+    await edit(old.id);
+    await done;
+    assert.deepEqual(store.listMessages(id).map(m => m.content),
+      ['Kept question', 'Kept reply', 'Replacement', 'Replacement reply']);
+    assert.match(prompt, /Kept reply/);
+    assert.match(prompt, /original output/);
+    assert.doesNotMatch(prompt, /Obsolete|Discarded/);
+    store.close();
+  });
+
+  it('routes once, streams clean text and hands learning history to a different tutor', async () => {
+    const store = new LearningStore(join(tempDir, 'tutor-switch.db'));
+    const adapter = createStubAdapter();
+    const prompts: string[] = [];
+    let live = '';
+    adapter.sendTurn = async ({ prompt, emit }) => {
+      prompts.push(prompt);
+      live = '';
+      emit({ type: 'text_delta', delta: 'Les' });
+      assert.equal(live, 'Les');
+      emit({ type: 'text_delta', delta: 'son' });
+      return { stopReason: 'end_turn' };
+    };
+    const runner = new AgentOrchestrator(store, process.cwd(), [adapter]);
+    const { id } = store.createSession({ agentId: 'antigravity', depthConfirmed: true });
+    runner.subscribe(id, event => {
+      if (event.type === 'text_delta') live += event.delta;
+    });
+    const run = async () => {
+      const done = new Promise<void>((resolve, reject) => {
+        const off = runner.subscribe(id, event => {
+          if (event.type === 'turn_done' || event.type === 'error') {
+            off();
+            if (event.type === 'error') reject(new Error(event.message));
+            else resolve();
+          }
+        });
+      });
+      await runner.sendUserMessage({ sessionId: id, content: 'Teach me Redis' });
+      await done;
+    };
+    await run();
+    assert.doesNotMatch(prompts[0], /<feynman>|If Socrates/);
+    assert.match(prompts[0], /teach it back/);
+    assert.equal(store.getSession(id)?.activeTutorId, 'feynman');
+    assert.equal(store.listMessages(id)[1].content, 'Lesson');
+    await run();
+    assert.doesNotMatch(prompts[1], /<feynman>/);
+    store.updateSession(id, { tutorSelection: 'socrates' });
+    await run();
+    assert.match(prompts[2], /\[FEYNMAN\]: Lesson/);
+    assert.match(prompts[2], /Teach primarily by asking/);
+    assert.deepEqual(store.listMessages(id).filter(m => m.role === 'assistant').map(m => m.tutorId),
+      ['feynman', 'feynman', 'socrates']);
   });
 
   it('persists sessions and messages in SQLite and restores them across store instances', () => {
@@ -272,6 +421,11 @@ rl.on('line', (line) => {
   const msg = JSON.parse(line);
   if (msg.method === 'initialize') {
     send({ id: msg.id, result: { serverInfo: { name: 'fake-codex', version: '0.1.0' } } });
+  } else if (msg.method === 'model/list') {
+    const result = msg.params.cursor
+      ? { data: [{ id: 'second', isDefault: true, supportedReasoningEfforts: [{ reasoningEffort: 'high' }] }] }
+      : { data: [{ id: 'first' }, { id: 'hidden', hidden: true }], nextCursor: 'next' };
+    send({ id: msg.id, result });
   } else if (msg.method === 'thread/start') {
     send({ id: msg.id, result: { thread: { id: 'thr_123' } } });
   } else if (msg.method === 'turn/start') {
@@ -290,6 +444,11 @@ rl.on('line', (line) => {
     chmodSync(fakeCodexPath, 0o755);
 
     const adapter = new CodexAppServerAdapter(fakeCodexPath);
+    const catalog = await adapter.probeModels(tempDir);
+    assert.deepEqual(catalog.models.map((m) => m.id), ['first', 'second']);
+    assert.equal(catalog.defaultModelId, 'second');
+    assert.equal(catalog.effortOptions[0].id, 'high');
+    assert.deepEqual((await adapter.describe()).models, catalog.models);
     const started = await adapter.startSession({ cwd: tempDir });
     assert.equal(started.remoteSessionId, 'thr_123');
 
@@ -474,6 +633,7 @@ rl.on('line', (line) => {
         thinkingEnabled: true,
         remoteSessionId: null,
         tutorMode: 'socratic',
+        tutorSelection: 'socrates', activeTutorId: 'socrates',
         learningDepth: 'medium',
         depthConfirmed: true,
         skillMap: latest,
@@ -558,7 +718,12 @@ rl.on('line', (line) => {
     assert.equal(r3.models.length, 2);
 
     const { readFileSync } = await import('node:fs');
+    await adapter.probeModels(tempDir, 'fast-model');
     assert.equal(readFileSync(counterPath, 'utf8'), '1');
+    await adapter.probeModels(tempDir, 'fast-model', true);
+    assert.equal(readFileSync(counterPath, 'utf8'), '11');
+    await adapter.probeModels(tempDir, null, true);
+    assert.equal(readFileSync(counterPath, 'utf8'), '111');
 
     await adapter.dispose();
   });
@@ -731,6 +896,25 @@ rl.on('line', (line) => {
     assert.ok(prompt.includes('disk_free=52M free (35% used)'));
   });
 
+  it('falls back from retired profile presets without changing saved depth', () => {
+    const path = join(tempDir, 'legacy-profile.db');
+    const store = new LearningStore(path);
+    const defaults = store.getUserProfile();
+    assert.equal(defaults.learnerRole, 'career_switch');
+    assert.equal(defaults.tutorStyle, 'concise');
+    store.saveUserProfile({});
+    const db = new DatabaseSync(path);
+    db.prepare("UPDATE settings SET value_json = ? WHERE key = 'user_profile'").run(
+      JSON.stringify({ learnerRole: 'university', tutorStyle: 'plain', defaultDepth: 'deep' }),
+    );
+    db.close();
+    const profile = store.getUserProfile();
+    assert.equal(profile.learnerRole, defaults.learnerRole);
+    assert.equal(profile.tutorStyle, defaults.tutorStyle);
+    assert.equal(profile.defaultDepth, 'deep');
+    store.close();
+  });
+
   it('persists UserProfile and session depth in SQLite, validates /api/profile, and injects live learning context', async () => {
     const dbPath = join(tempDir, 'profile-depth.db');
     const store1 = new LearningStore(dbPath);
@@ -788,11 +972,25 @@ rl.on('line', (line) => {
     });
     assert.equal(putRes.status, 200);
 
+    for (const learnerRole of ['career_switch', 'engineer']) {
+      for (const tutorStyle of ['vivid', 'concise']) {
+        const response = await app.request('http://127.0.0.1:3737/api/profile', {
+          method: 'PUT',
+          body: JSON.stringify({ learnerRole, tutorStyle }),
+        });
+        assert.equal(response.status, 200);
+        const saved = store1.getUserProfile();
+        assert.equal(saved.learnerRole, learnerRole);
+        assert.equal(saved.tutorStyle, tutorStyle);
+        assert.equal(saved.defaultDepth, 'deep');
+      }
+    }
+
     // Newly created session inherits defaultDepth from profile
     const createRes = await app.request('http://127.0.0.1:3737/api/sessions', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ title: 'TLS 证书链', topic: 'TLS 证书链', agentId: 'antigravity' }),
+      body: JSON.stringify({ title: 'TLS 证书链', topic: 'TLS 证书链', agentId: 'antigravity', tutorSelection: 'socrates' }),
     });
     assert.equal(createRes.status, 201);
     const { session } = (await createRes.json()) as {
@@ -819,8 +1017,8 @@ rl.on('line', (line) => {
     assert.ok(capturedPrompts[0].includes('stage=awaiting_concept_intro'));
     assert.ok(capturedPrompts[0].includes('concept_entry=true'));
     assert.ok(capturedPrompts[0].includes('default_depth=deep'));
-    assert.ok(capturedPrompts[0].includes('8年后端经验'));
-    assert.ok(capturedPrompts[0].includes('直接切入机制和边界反例'));
+    assert.ok(!capturedPrompts[0].includes('8年后端经验'));
+    assert.ok(!capturedPrompts[0].includes('直接切入机制和边界反例'));
 
     // Turn 2: direct reply without clicking depth card automatically confirms depth & enters qa_turn=1
     const turn2 = await app.request(`http://127.0.0.1:3737/api/sessions/${session.id}/messages`, {
@@ -855,7 +1053,7 @@ rl.on('line', (line) => {
   it('refreshes atomic starter topics via isolated AI subprocess (/api/topics/refresh) and handles invalid JSON safely', async () => {
     const store = new LearningStore(':memory:');
     store.saveUserProfile({
-      learnerRole: 'elementary',
+      learnerRole: 'career_switch',
       learnerBackground: '喜欢玩积木和科普',
       tutorStyle: 'vivid',
       defaultDepth: 'shallow',
@@ -937,7 +1135,7 @@ rl.on('line', (line) => {
     assert.equal(helperDisposed, true);
     assert.equal(okBody.topics.length, 1);
     assert.equal(okBody.topics[0].title, 'DNS 本地缓存机制');
-    assert.ok(seenPrompt.includes('小学生'));
+    assert.ok(seenPrompt.includes('自学 / 转行新手'));
     assert.ok(seenPrompt.includes('网络协议'));
     assert.ok(seenPrompt.includes('TLS 证书链'));
     assert.ok(seenPrompt.includes('TCP 三次握手'));
@@ -990,6 +1188,7 @@ rl.on('line', (line) => {
         thinkingEnabled: true,
         remoteSessionId: null,
         tutorMode: 'socratic',
+        tutorSelection: 'socrates', activeTutorId: 'socrates',
         learningDepth: 'shallow',
         depthConfirmed: true,
         createdAt: 1,
