@@ -1,3 +1,4 @@
+import { CodeBlock as KnownCodeBlock } from './knowns/ui/code-block.js';
 import {
   Children,
   Suspense,
@@ -34,7 +35,7 @@ import sql from 'highlight.js/lib/languages/sql';
 import typescript from 'highlight.js/lib/languages/typescript';
 import xml from 'highlight.js/lib/languages/xml';
 import yaml from 'highlight.js/lib/languages/yaml';
-import { Check, Compass, Copy, Gauge, GitBranch, Loader2, Play } from 'lucide-react';
+import { Compass, Gauge, GitBranch, Loader2, Play } from 'lucide-react';
 import type { LearningDepth, Locale, NextConceptItem } from '../../shared/types.js';
 import { MESSAGES } from '../i18n.js';
 import { parseSkillMapCodeBlock } from '../../shared/socratic.js';
@@ -167,78 +168,39 @@ function CodeBlock({
   replayKey?: number | string;
 }) {
   const t = MESSAGES[locale];
-  const [copied, setCopied] = useState(false);
   const langMatch = /language-([\w-]+)/.exec(className || '');
   const lang = (langMatch?.[1] || '').toLowerCase();
   const rawCode = extractPlainText(children).replace(/\n$/, '');
   const isRunnable = Boolean(onRunInTerminal) && RUNNABLE_LANGS.has(lang);
 
-  async function handleCopy() {
-    try {
-      await navigator.clipboard.writeText(rawCode);
-      setCopied(true);
-      showToast(
-        locale === 'zh'
-          ? `已复制 ${lang ? lang.toUpperCase() + ' ' : ''}代码块`
-          : `Copied ${lang ? lang.toUpperCase() + ' ' : ''}code block`,
-        'success',
-      );
-      setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // Clipboard may be unavailable in insecure context
-    }
-  }
-
   return (
-    <div className="my-3 w-full max-w-full overflow-hidden rounded-xl bg-[var(--bg-code)]">
-      <div className="flex items-center justify-between border-b border-[var(--hairline)] bg-[var(--bg-surface)]/80 px-3.5 py-1.5 text-xs text-[var(--ink-muted)]">
-        <span className="tabular-nums-mono uppercase tracking-wider text-[var(--ink-secondary)]">
-          {lang || 'text'}
-        </span>
-        <div className="flex items-center gap-1.5">
-          {isRunnable && onRunInTerminal && (
-            <button
-              type="button"
-              onClick={() => onRunInTerminal(rawCode)}
-              className="ui-press inline-flex items-center gap-1 rounded-md bg-[var(--accent-soft)] px-2.5 py-0.5 text-xs font-medium text-[var(--accent-ink)] hover:bg-[var(--accent-soft-hover)]"
-              title={t.runInLab}
-            >
-              <Play className="h-3 w-3" />
-              {t.runInLab}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={handleCopy}
-            className={`ui-press inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium ${
-              copied
-                ? 'bg-[var(--status-ok-bg)] text-[var(--status-ok-ink)]'
-                : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--ink-primary)]'
-            }`}
-          >
-            {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-            {copied ? t.copied : t.copy}
-          </button>
-        </div>
-      </div>
-      <pre>
-        {streamingCode ? (
-          <code className={`${className ?? ''} text-[var(--ink-primary)]`}>
-            <StreamText
-              text={rawCode}
-              isDone={Boolean(codeDone)}
-              unit={SURFACE_UNITS.codeBlock}
-              externallyPaced
-              baseOffset={codeBaseOffset ?? 0}
-              birthMap={codeBirthMap}
-              replayKey={replayKey}
-            />
-          </code>
-        ) : (
-          <code className={className}>{children}</code>
-        )}
-      </pre>
-    </div>
+    <KnownCodeBlock
+      className="my-4"
+      code={rawCode}
+      language={lang || 'text'}
+      trim={false}
+      zh={locale === 'zh'}
+      onCopy={() => showToast(t.copied, 'success')}
+      source={streamingCode ? (
+        <StreamText
+          text={rawCode}
+          isDone={Boolean(codeDone)}
+          unit={SURFACE_UNITS.codeBlock}
+          externallyPaced
+          baseOffset={codeBaseOffset ?? 0}
+          birthMap={codeBirthMap}
+          replayKey={replayKey}
+        />
+      ) : (
+        <span className={className}>{children}</span>
+      )}
+      actions={isRunnable && onRunInTerminal && (
+        <button type="button" onClick={() => onRunInTerminal(rawCode)}
+          className="inline-flex items-center gap-1 rounded-md bg-[var(--accent-soft)] px-2 py-1 text-xs text-[var(--accent-ink)]">
+          <Play className="size-3" />{t.runInLab}
+        </button>
+      )}
+    />
   );
 }
 

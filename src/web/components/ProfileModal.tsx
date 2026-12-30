@@ -1,5 +1,6 @@
+import { ToggleGroup } from './knowns/ui/toggle-group.js';
 import { Dialog } from './knowns/Dialog.js';
-import { Button } from './knowns/Button.js';
+import { Button } from './knowns/ui/button.js';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Check, Sparkles, UserCog, X } from 'lucide-react';
 import type {
@@ -100,25 +101,23 @@ export function ProfileModal({
             <legend className="text-xs font-semibold text-[var(--ink-primary)]">
               {t.profileDepthTitle}
             </legend>
-            <div className="grid grid-cols-3 gap-2">
-              {VALID_LEARNING_DEPTHS.map((id) => {
-                const meta = LEARNING_DEPTH_META[id];
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    aria-pressed={depth === id}
-                    onClick={() => setDepth(id)}
-                    className="ui-press rounded-xl border border-[var(--hairline)] bg-[var(--bg-surface)] px-1 py-2.5 text-xs font-semibold text-[var(--ink-primary)] hover:border-[var(--hairline-strong)] aria-pressed:border-[var(--accent)] aria-pressed:bg-[var(--accent-soft)] aria-pressed:text-[var(--accent-ink)]"
-                  >
-                    {meta.label[locale]}
-                    <span className="mt-1 block font-normal text-[var(--ink-secondary)]">
-                      {meta.roundsText[locale]}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+            <ToggleGroup
+              aria-label={t.profileDepthTitle}
+              type="single"
+              required
+              value={depth}
+              className="w-full [&_button]:h-auto [&_button]:flex-1 [&_button]:py-3"
+              onValueChange={value => {
+                const next = VALID_LEARNING_DEPTHS.find(id => id === value);
+                if (next) setDepth(next);
+              }}
+              options={VALID_LEARNING_DEPTHS.map(id => ({
+                value: id,
+                label: <span>{LEARNING_DEPTH_META[id].label[locale]}
+                  <small className="mt-1 block">{LEARNING_DEPTH_META[id].roundsText[locale]}</small>
+                </span>,
+              }))}
+            />
             <p className="text-xs text-[var(--ink-secondary)]">{t.profileDepthHint}</p>
           </fieldset>
 

@@ -1,10 +1,27 @@
 @import "tailwindcss";
 @import "@xterm/xterm/css/xterm.css";
 @import "highlight.js/styles/github-dark-dimmed.css";
+@import "./components/knowns/ui/core.css";
 @import "./components/knowns/composer.css";
+@import "./workspace.css";
+
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-card: var(--card);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--ink-muted);
+  --color-border: var(--border);
+  --color-ring: var(--ring);
+  --color-popover: var(--bg-elevated);
+  --color-popover-foreground: var(--foreground);
+}
 
 /* ------------------------------------------------------------------ */
-/* Core Design Tokens — Graphite Ink (Dark Default) & Crisp Paper     */
+/* Workspace theme tokens */
 /* ------------------------------------------------------------------ */
 :root {
   color-scheme: dark;
@@ -12,13 +29,22 @@
   --font-sans: "Inter", "SF Pro Text", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", "Fira Code", "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
+  --background: var(--bg-canvas);
+  --foreground: var(--ink-primary);
+  --primary: var(--ink-primary);
+  --primary-foreground: var(--bg-canvas);
+  --card: var(--bg-elevated);
+  --muted: var(--bg-surface);
+  --border: var(--hairline-strong);
+  --ring: var(--accent);
+
   /* Surfaces (micro-luminance layering — surfaces over borders) */
-  --bg-canvas: #101113;
-  --bg-pane: #151619;
-  --bg-surface: #1e2024;
-  --bg-surface-hover: #27292e;
+  --bg-canvas: #101012;
+  --bg-pane: #17171a;
+  --bg-surface: #232327;
+  --bg-surface-hover: #2b2b31;
   --bg-surface-active: #303237;
-  --bg-elevated: #1c1d21;
+  --bg-elevated: #1b1b1f;
   --bg-code: #12151b;
   --bg-terminal: #0f1115;
 
@@ -27,18 +53,18 @@
   --hairline-strong: rgba(255, 255, 255, 0.13);
 
   /* Ink scale (AA >= 4.5:1 across all readable roles) */
-  --ink-primary: #f3f4f6;
-  --ink-secondary: #cfd5df;
-  --ink-muted: #a7a9b2;
-  --ink-placeholder: #92959f;
+  --ink-primary: #f4f4f5;
+  --ink-secondary: #d1d1d7;
+  --ink-muted: #a3a3ad;
+  --ink-placeholder: #9999a5;
 
-  /* Single Primary Accent — Warm Socratic Amber */
-  --accent: #f6b644;
-  --accent-hover: #ffca65;
-  --accent-ink: #ffca65;
-  --accent-soft: rgba(245, 158, 11, 0.14);
-  --accent-soft-hover: rgba(245, 158, 11, 0.23);
-  --accent-ring: rgba(251, 191, 36, 0.42);
+  /* Workspace accent */
+  --accent: #a5a2ff;
+  --accent-hover: #bfbdff;
+  --accent-ink: #b4b3ff;
+  --accent-soft: #9085ff21;
+  --accent-soft-hover: #9085ff38;
+  --accent-ring: #9085ff80;
   --accent-on-solid: #101113;
 
   /* Semantic Status Tokens (strictly functional, never decorative) */
@@ -56,7 +82,7 @@
 
   /* Inline code & syntax accents */
   --inline-code-bg: rgba(255, 255, 255, 0.07);
-  --inline-code-ink: #fcd34d;
+  --inline-code-ink: #bebdff;
 
   /* Motion Curves */
   --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
@@ -124,29 +150,29 @@
 :root[data-theme='light'] {
   color-scheme: light;
 
-  --bg-canvas: #ffffff;
+  --bg-canvas: #fff;
   --bg-pane: #f7f7f8;
-  --bg-surface: #f1f2f4;
-  --bg-surface-hover: #e9eaed;
+  --bg-surface: #f3f3f5;
+  --bg-surface-hover: #ebebef;
   --bg-surface-active: #dae0ea;
-  --bg-elevated: #ffffff;
+  --bg-elevated: #fff;
   --bg-code: #f5f7fa;
   --bg-terminal: #f7f8fa;
 
   --hairline: rgba(15, 23, 42, 0.08);
   --hairline-strong: rgba(15, 23, 42, 0.15);
 
-  --ink-primary: #0f172a;
-  --ink-secondary: #334155;
-  --ink-muted: #515e72;
-  --ink-placeholder: #5a677c;
+  --ink-primary: #19191c;
+  --ink-secondary: #424249;
+  --ink-muted: #676771;
+  --ink-placeholder: #767680;
 
-  --accent: #b45309;
-  --accent-hover: #92400e;
-  --accent-ink: #9a4408;
-  --accent-soft: rgba(217, 119, 6, 0.11);
-  --accent-soft-hover: rgba(217, 119, 6, 0.18);
-  --accent-ring: rgba(217, 119, 6, 0.3);
+  --accent: #5549da;
+  --accent-hover: #4739c4;
+  --accent-ink: #5244ce;
+  --accent-soft: #6457f513;
+  --accent-soft-hover: #6457f522;
+  --accent-ring: #6457f55c;
   --accent-on-solid: #ffffff;
 
   --status-ok: #059669;
@@ -162,7 +188,7 @@
   --status-err-bg: rgba(225, 29, 72, 0.10);
 
   --inline-code-bg: rgba(15, 23, 42, 0.06);
-  --inline-code-ink: #9a4408;
+  --inline-code-ink: #5743bc;
 
   /* Compatibility mappings for any residual Tailwind zinc utility classes */
   --color-zinc-50: #0f172a;
@@ -292,51 +318,6 @@
 /* Workspace surfaces */
 .lab-auth {
   background-image: radial-gradient(ellipse at 50% 20%, var(--accent-soft), transparent 65%);
-}
-
-.welcome {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  border-radius: 18px;
-  padding: 1.25rem;
-  background: linear-gradient(112deg, var(--accent-soft), var(--bg-pane));
-}
-
-.welcome::after {
-  content: '';
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  opacity: .36;
-  background: repeating-radial-gradient(ellipse 125px 95px at 95% 110%, transparent 0 10px, var(--accent-ink) 11px, transparent 12px);
-  mask-image: linear-gradient(100deg, transparent 60%, black);
-}
-
-.welcome p {
-  max-width: 44ch;
-  text-wrap: pretty;
-}
-
-.topic-card {
-  background: var(--bg-pane);
-  box-shadow: inset 0 0 0 1px var(--hairline), 0 1px 2px #00000008;
-  overflow-wrap: anywhere;
-}
-
-.topic-card:is(:enabled:hover, :focus-visible) {
-  background: var(--bg-elevated);
-  box-shadow: inset 0 0 0 1px var(--accent-ring), 0 5px 16px -8px #0003;
-}
-
-@container (width < 480px) {
-  .welcome {
-    padding: 1rem;
-  }
-
-  .welcome::after {
-    opacity: .14;
-  }
 }
 
 /* Numeric & Mono utilities */
@@ -621,7 +602,7 @@
   overflow-wrap: anywhere;
 }
 
-.socratic-md pre {
+.socratic-md pre:not([data-slot="code-block"] pre) {
   margin: 0;
   max-width: 100%;
   padding: 0.85rem 1rem;
@@ -775,25 +756,4 @@
       transition: translate 260ms cubic-bezier(.22, .8, .25, 1);
     }
   }
-}
-
-.lab-action {
-  display: flex;
-  align-items: center;
-  gap: .625rem;
-  padding: .65rem .75rem;
-  border-radius: .5rem;
-}
-
-.lab-action:enabled:hover {
-  background: var(--bg-surface-hover);
-}
-
-.lab-action:disabled {
-  opacity: .5;
-}
-
-.lab-action svg {
-  width: 1rem;
-  height: 1rem;
 }

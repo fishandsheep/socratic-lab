@@ -1,6 +1,7 @@
-import { Button } from './knowns/Button.js';
+import { CodeBlock } from './knowns/ui/code-block.js';
+import { Button } from './knowns/ui/button.js';
 import { useState } from 'react';
-import { ShieldAlert, Terminal, Check, X } from 'lucide-react';
+import { ShieldAlert, Clock, Check, X } from 'lucide-react';
 import type { ApprovalRequest, Locale } from '../../shared/types.js';
 import { MESSAGES } from '../i18n.js';
 
@@ -23,58 +24,51 @@ export function ApprovalCard({ locale, approval, onDecision }: ApprovalCardProps
     }
   }
 
+  const detail = approval.command || JSON.stringify(approval.rawInput, null, 2);
+
+  // Knowns UI Approval Prompt with the provider's full set of decision IDs.
   return (
-    <div className="my-3 rounded-2xl border border-[var(--accent-ring)] bg-[var(--status-warn-bg)] p-4">
-      <div className="mb-2 flex items-start justify-between gap-3">
-        <div className="flex items-center gap-2 text-[var(--status-warn-ink)]">
-          <ShieldAlert className="h-4 w-4 shrink-0" />
-          <span className="text-xs font-semibold uppercase tracking-wider">
-            {t.permissionRequired}
-          </span>
+    <article aria-label={t.permissionRequired} className="my-3 overflow-hidden rounded-2xl border border-border bg-card text-foreground shadow-xs">
+      <div className="flex items-start gap-3 px-4 pt-3.5 pb-3">
+        <div className="relative grid size-9 shrink-0 place-items-center rounded-lg border border-border bg-muted">
+          <ShieldAlert className="size-5" />
+          <Clock aria-hidden className="absolute -right-1 -bottom-1 size-4 rounded-full bg-amber-400 p-0.5 text-amber-950" />
         </div>
-        <span className="rounded-md bg-[var(--bg-canvas)]/70 px-2 py-0.5 tabular-nums-mono text-xs text-[var(--ink-secondary)]">
-          {approval.agentId}
-        </span>
+        <div className="min-w-0 flex-1">
+          <div className="text-[13px] text-muted-foreground">
+            <strong className="text-foreground">{approval.agentId}</strong> · {t.permissionRequired}
+          </div>
+          <h3 className="mt-0.5 text-[15px] font-semibold [overflow-wrap:anywhere]">{approval.title}</h3>
+          {approval.description && (
+            <p className="mt-1 text-[13px] leading-5 whitespace-pre-line text-muted-foreground [overflow-wrap:anywhere]">
+              {approval.description}
+            </p>
+          )}
+        </div>
       </div>
-
-      <p className="text-sm font-semibold text-[var(--ink-primary)]">{approval.title}</p>
-      {approval.description && (
-        <p className="mt-1 text-xs leading-relaxed text-[var(--ink-secondary)]">
-          {approval.description}
-        </p>
+      {detail && (
+        <CodeBlock code={detail} zh={locale === 'zh'} language={approval.command ? 'sh' : 'json'}
+          trim={false} defaultWrap maxHeight={192} className="mx-4 mb-3" />
       )}
-
-      {approval.command && (
-        <div className="mt-2.5 flex items-start gap-2 rounded-xl bg-[var(--bg-code)] p-3 font-mono text-xs leading-relaxed text-[var(--ink-primary)]">
-          <Terminal className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent-ink)]" />
-          <code className="break-all">{approval.command}</code>
-        </div>
-      )}
-
-      {!approval.command && approval.rawInput !== undefined && (
-        <pre className="mt-2.5 max-h-40 overflow-auto rounded-xl bg-[var(--bg-code)] p-3 font-mono text-xs leading-relaxed text-[var(--ink-secondary)]">
-          {JSON.stringify(approval.rawInput, null, 2)}
-        </pre>
-      )}
-
-      <div className="mt-3.5 flex flex-wrap gap-2">
+      <div className="flex flex-wrap justify-end gap-2 border-t border-border bg-muted/30 px-4 py-2.5">
         {approval.options.map((opt) => {
           const isDeny = opt.kind === 'deny';
           const isAlways = opt.kind === 'allow_always';
           return (
             <Button
               key={opt.id}
+              className="h-auto min-h-8 max-w-full py-1 whitespace-normal [overflow-wrap:anywhere]"
+              icon={isDeny ? <X /> : <Check />}
               disabled={submitting !== null}
               loading={submitting === opt.id}
               onClick={() => void handleChoose(opt.id)}
               variant={isDeny ? 'destructive' : isAlways ? 'secondary' : 'primary'}
             >
-              {isDeny ? <X className="h-3.5 w-3.5" /> : <Check className="h-3.5 w-3.5" />}
               {submitting === opt.id ? t.sendingDecision : opt.label}
             </Button>
           );
         })}
       </div>
-    </div>
+    </article>
   );
 }

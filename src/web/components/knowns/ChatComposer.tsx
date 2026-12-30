@@ -1,6 +1,6 @@
 // Adapted from Knowns UI Chat Composer. The lab supplies its own voice view and toolbar.
 import { type ComponentProps, type RefObject } from 'react';
-import { useAutosize } from './useAutosize.js';
+import { useAutosize } from './ui/use-autosize.js';
 
 export function ChatComposer({ busy, compact, children, ...props }: ComponentProps<'div'> & {
   busy: boolean;
@@ -28,7 +28,7 @@ export function ComposerInput({ compact, value, ref, ...props }: Omit<ComponentP
       ref={ref}
       rows={1}
       value={value}
-      className={`block w-full resize-none bg-transparent text-base leading-relaxed text-[var(--ink-primary)] outline-none lg:text-[14.5px] ${
+      className={`block w-full resize-none [overflow-wrap:anywhere] bg-transparent text-base leading-relaxed text-[var(--ink-primary)] outline-none lg:text-[14.5px] ${
         compact ? 'px-3 pt-2 pb-1' : 'px-4 pt-3.5 pb-3'
       }`}
     />

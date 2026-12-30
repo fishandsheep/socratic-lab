@@ -19,6 +19,8 @@
     "@hono/node-server": "^1.14.4",
     "@xterm/addon-fit": "^0.10.0",
     "@xterm/xterm": "^5.5.0",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
     "hono": "^4.7.10",
     "lucide-react": "^0.511.0",
     "react": "^19.1.0",
@@ -26,6 +28,7 @@
     "react-markdown": "^10.1.0",
     "rehype-highlight": "^7.0.2",
     "remark-gfm": "^4.0.1",
+    "tailwind-merge": "^3.7.3",
     "unkernel": "^0.3.0-261211-8c60aa6"
   },
   "devDependencies": {

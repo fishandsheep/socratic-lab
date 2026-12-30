@@ -1,5 +1,6 @@
 .kn-composer {
-  --kn-accent: var(--accent);
+  --kn-accent: var(--primary);
+  --kn-accent-foreground: var(--primary-foreground);
   background: var(--bg-elevated);
   box-shadow: 0 0 0 1px var(--hairline-strong), 0 2px 4px #00000008, 0 8px 24px -12px #0003;
   transition: box-shadow 180ms ease;
@@ -10,7 +11,7 @@
 }
 
 @keyframes kncc-orbit { to { transform: translate(-50%, -50%) rotate(360deg); } }
-.kncc-glow { --kncc-c: var(--kn-accent, var(--foreground)); position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0; transition: opacity var(--kn-dur-slow, 300ms) var(--kn-ease-out, ease-out); }
+.kncc-glow { --kncc-c: var(--accent); position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0; transition: opacity var(--kn-dur-slow, 300ms) var(--kn-ease-out, ease-out); }
 .kncc-glow[data-on] { opacity: 1; }
 .kncc-glow:not([data-on]) { transition-duration: var(--kn-dur, 180ms); }
 .kncc-ring { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; padding: 1.5px; -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }

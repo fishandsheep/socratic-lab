@@ -55,7 +55,8 @@ import {
 import { TerminalLab, type TerminalLabHandle } from './components/TerminalLab.js';
 import { LabRepairModal } from './components/LabRepairModal.js';
 import { ProfileModal } from './components/ProfileModal.js';
-import { SegmentedControl } from './components/SegmentedControl.js';
+import { Tabs, TabsList, TabsTrigger } from './components/knowns/ui/tabs.js';
+import { Sheet } from './components/knowns/ui/sheet.js';
 import { showToast, ToastHost } from './components/ToastHost.js';
 
 const LAB_WIDTH_STORAGE_KEY = 'socratic-lab-terminal-width';
@@ -65,7 +66,7 @@ const DEFAULT_LAB_WIDTH = 520;
 const MIN_LAB_WIDTH = 340;
 const MAX_LAB_WIDTH = 860;
 const SIDEBAR_WIDTH_PX = 256;
-const MIN_TUTOR_WIDTH_PX = 360;
+const MIN_TUTOR_WIDTH_PX = 444;
 
 function loadCachedAiTopics(): Partial<Record<Locale, SuggestedTopicItem[]>> {
   if (typeof window === 'undefined') return {};
@@ -203,7 +204,7 @@ export function App() {
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState<boolean>(
     loadInitialSidebarOpen,
   );
-  const [desktopLabOpen, setDesktopLabOpen] = useState(true);
+  const [desktopLabOpen, setDesktopLabOpen] = useState(false);
   const [desktopLabWidth, setDesktopLabWidth] = useState<number>(() =>
     loadInitialLabWidth(loadInitialSidebarOpen()),
   );
@@ -1271,15 +1272,13 @@ export function App() {
             <span>{locale === 'zh' ? 'EN' : '中'}</span>
           </button>
 
-          <SegmentedControl
-            value={mobileTab}
-            ariaLabel="Switch pane"
-            onChange={setMobileTab}
-            options={[
-              { value: 'tutor', label: t.tutorTab, icon: <MessageSquare className="h-3.5 w-3.5" /> },
-              { value: 'terminal', label: locale === 'zh' ? '终端' : 'Lab', icon: <TerminalSquare className="h-3.5 w-3.5" /> },
-            ]}
-          />
+          <Tabs variant="pill" size="sm" value={mobileTab}
+            onValueChange={value => setMobileTab(value === 'terminal' ? 'terminal' : 'tutor')}>
+            <TabsList aria-label={locale === 'zh' ? '切换工作区' : 'Switch pane'}>
+              <TabsTrigger value="tutor" icon={<MessageSquare />}>{t.tutorTab}</TabsTrigger>
+              <TabsTrigger value="terminal" icon={<TerminalSquare />}>{locale === 'zh' ? '终端' : 'Lab'}</TabsTrigger>
+            </TabsList>
+          </Tabs>
         </div>
       </div>
 
@@ -1288,15 +1287,16 @@ export function App() {
         {/* Smoothly Collapsible Desktop Sidebar */}
         <div
           aria-hidden={!desktopSidebarOpen}
+          inert={!desktopSidebarOpen}
           style={{
-            width: desktopSidebarOpen ? '264px' : '0px',
+            width: desktopSidebarOpen ? SIDEBAR_WIDTH_PX : 0,
             transition: 'width 260ms var(--ease-out-expo), opacity 200ms ease',
           }}
           className={`hidden shrink-0 overflow-hidden lg:block ${
             desktopSidebarOpen ? 'opacity-100' : 'pointer-events-none opacity-0'
           }`}
         >
-          <div className="h-full w-[264px]">
+          <div className="h-full" style={{ width: SIDEBAR_WIDTH_PX }}>
             <Sidebar
               locale={locale}
               sessions={sessions}
@@ -1313,9 +1313,9 @@ export function App() {
         </div>
 
         {/* Mobile Drawer Sidebar */}
-        {mobileSidebarOpen && (
-          <div className="ui-modal-backdrop fixed inset-0 z-50 flex lg:hidden">
-            <div className="w-72 max-w-[84vw] shadow-2xl">
+        {mobile && (
+          <Sheet side="left" bare size="sm" open={mobileSidebarOpen}
+            onOpenChange={setMobileSidebarOpen} label={t.searchHistory} bodyClassName="p-0">
               <Sidebar
                 locale={locale}
                 sessions={sessions}
@@ -1331,20 +1331,13 @@ export function App() {
                 onLogout={() => void handleLogout()}
                 onCloseMobile={() => setMobileSidebarOpen(false)}
               />
-            </div>
-            <button
-              type="button"
-              className="flex-1 bg-black/55 backdrop-blur-xs"
-              onClick={() => setMobileSidebarOpen(false)}
-              aria-label="Close sidebar overlay"
-            />
-          </div>
+          </Sheet>
         )}
 
         {/* Center Tutor Pane */}
         <div
           inert={mobile && mobileTab !== 'tutor'}
-          className="mobile-pane relative flex min-h-0 min-w-0 flex-1 flex-col"
+          className="mobile-pane @container/workspace relative flex min-h-0 min-w-0 flex-1 flex-col"
         >
           <TutorPane
             pendingTutor={pendingTutor}
@@ -1468,7 +1461,7 @@ export function App() {
         <div
           style={desktopLabOpen ? { ['--lab-w' as string]: `${desktopLabWidth}px` } : undefined}
           inert={mobile && mobileTab !== 'terminal'}
-          className={`mobile-pane mobile-lab flex min-h-0 min-w-0 ${desktopLabOpen ? 'lg:flex lg:w-[var(--lab-w)] lg:flex-none' : 'lg:hidden'}`}
+          className={`lab-panel mobile-pane mobile-lab flex min-h-0 min-w-0 ${desktopLabOpen ? 'lg:flex lg:w-[var(--lab-w)] lg:flex-none' : 'lg:hidden'}`}
         >
           <TerminalLab
             ref={terminalRef}

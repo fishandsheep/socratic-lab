@@ -1,3 +1,9 @@
+import { LabMark } from './LabMark.js';
+import { Popover } from './knowns/ui/popover.js';
+import { Input } from './knowns/ui/input.js';
+import { Button } from './knowns/ui/button.js';
+import { Tooltip } from './knowns/ui/tooltip.js';
+import { MessageActions } from './knowns/ui/message-actions.js';
 import { TopicIcon } from './TopicIcon.js';
 import { useSpeech } from '../utils/useSpeech.js';
 import type { TutorSelection } from '../../shared/types.js';
@@ -6,14 +12,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUpRight,
-  Orbit,
   Volume2,
   Square,
-  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Copy,
   Download,
   Languages,
   Loader2,
@@ -21,9 +24,7 @@ import {
   Pencil,
   PanelLeftOpen,
   PanelRightClose,
-  PanelRightOpen,
   RefreshCw,
-  RotateCcw,
   SendToBack,
   Sun,
   Terminal,
@@ -314,36 +315,17 @@ function SettledMessageActions({
   editDisabled?: boolean;
 }) {
   const t = MESSAGES[locale];
-  const [copied, setCopied] = useState(false);
-
-  async function handleCopy() {
-    try {
-      await navigator.clipboard.writeText(content);
-      setCopied(true);
-      showToast(
-        locale === 'zh' ? '已复制到剪贴板' : 'Copied to clipboard',
-        'success',
-      );
-      setTimeout(() => setCopied(false), 1600);
-    } catch {
-      showToast(locale === 'zh' ? '复制失败，请检查剪贴板权限' : 'Could not copy. Check clipboard permissions.', 'error');
-    }
-  }
-
+  const zh = locale === 'zh';
   return (
     <div className={`stream-actions-fade flex items-center gap-1 ${onEdit ? 'justify-end' : 'mt-2.5'}`}>
-      <button
-        type="button"
-        onClick={() => void handleCopy()}
-        className={`ui-press inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium ${
-          copied
-            ? 'bg-[var(--status-ok-bg)] text-[var(--status-ok-ink)]'
-            : 'text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)]'
-        }`}
-      >
-        {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-        <span>{copied ? t.copied : t.copy}</span>
-      </button>
+      <MessageActions
+        text={content}
+        zh={zh}
+        readAloud={false}
+        onCopy={() => showToast(t.copied, 'success')}
+        onCopyError={() => showToast(zh ? '复制失败，请检查剪贴板权限' : 'Could not copy. Check clipboard permissions.', 'error')}
+        onRegenerate={canRetry ? onRetry : undefined}
+      />
       {onSpeak && (
         <button type="button" onClick={onSpeak}
           className="ui-press inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)]">
@@ -356,16 +338,6 @@ function SettledMessageActions({
           className="ui-press inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)] disabled:opacity-40">
           <Pencil className="h-3.5 w-3.5" />
           {locale === 'zh' ? '编辑' : 'Edit'}
-        </button>
-      )}
-      {canRetry && (
-        <button
-          type="button"
-          onClick={onRetry}
-          className="ui-press inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)]"
-        >
-          <RotateCcw className="h-3.5 w-3.5" />
-          <span>{t.retry}</span>
         </button>
       )}
     </div>
@@ -450,6 +422,7 @@ export function TutorPane(props: TutorPaneProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const isAtBottomRef = useRef(true);
+  const [topicPicker, setTopicPicker] = useState(false);
   const [allTopics, setAllTopics] = useState(false);
   const [showJumpLatest, setShowJumpLatest] = useState(false);
   const [dismissedNotInstalledAgent, setDismissedNotInstalledAgent] = useState<string | null>(null);
@@ -547,6 +520,151 @@ export function TutorPane(props: TutorPaneProps) {
   const displayedTopics: SuggestedTopicItem[] =
     aiTopics && aiTopics.length > 0 ? aiTopics : mapStarterTopicsToItems(locale);
 
+  const inlineComposer = welcome && !isTouchMobile;
+  const composer = (
+    <div
+      className={inlineComposer ? 'inline-composer' : `relative shrink-0 ${
+        isMobileKeyboardOpen
+          ? 'bg-[var(--bg-canvas)] px-2 pt-1 pb-[2px] sm:px-5'
+          : 'bg-gradient-to-t from-[var(--bg-canvas)] via-[var(--bg-canvas)]/95 to-transparent px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 sm:pb-4'
+      }`}
+    >
+      {showJumpLatest && (messages.length > 0 || streaming) && (
+        <div className="pointer-events-none absolute right-0 bottom-full left-0 z-20 mb-2 flex justify-center">
+          <button
+            type="button"
+            onClick={jumpToLatest}
+            className="ui-press pointer-events-auto inline-flex items-center gap-1.5 rounded-full bg-[var(--bg-elevated)] px-3.5 py-1.5 text-xs font-medium text-[var(--ink-primary)] shadow-lg ring-1 ring-[var(--hairline-strong)] hover:text-[var(--accent-ink)]"
+          >
+            <ArrowDown className="h-3.5 w-3.5" />
+            <span>{t.jumpToLatest}</span>
+          </button>
+        </div>
+      )}
+      <div
+        className={`mx-auto max-w-[740px] ${
+          isMobileKeyboardOpen ? 'space-y-1.5' : 'space-y-2.5'
+        }`}
+      >
+        {/* Quick Socratic Action Strip (Single-row, lightweight, non-duplicative) */}
+        {messages.length > 0 && !isMobileKeyboardOpen && (
+          <div className="no-scrollbar flex flex-nowrap items-center gap-1 overflow-x-auto pb-0.5">
+            {SOCRATIC_QUICK_ACTIONS.filter((a) => a.id !== 'visualize').map((action) => (
+              <button
+                key={action.id}
+                type="button"
+                disabled={isBusy}
+                onClick={() => {
+                  if (selected === 'feynman' && action.id === 'unsure') {
+                    onSendMessage(zh ? '请换一种更简单的类比，再让我复述。' : 'Use a simpler analogy, then ask me to explain it back.');
+                  } else if (selected === 'feynman' && action.id === 'exercise') {
+                    onSendMessage(zh ? '请先解释一个小实验的原理，再带我在终端验证。' : 'Explain a small experiment, then guide me through it in the terminal.');
+                  } else {
+                    onSendMessage(action.prompt[locale]);
+                  }
+                }}
+                className="ui-press shrink-0 whitespace-nowrap rounded-full border border-border px-3 py-1.5 text-xs font-medium text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)] disabled:opacity-45"
+              >
+                {action.label[locale]}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Closed-loop banner right after user clicked "Run in Lab" */}
+        {lastRunCommand && (
+          <div className="flex items-center justify-between gap-2 rounded-xl bg-[var(--accent-soft)] px-3.5 py-2 text-xs text-[var(--ink-primary)]">
+            <div className="flex min-w-0 items-center gap-2">
+              <Terminal className="h-3.5 w-3.5 shrink-0 text-[var(--accent-ink)]" />
+              <span className="truncate">
+                {t.lastRunPrompt}:{' '}
+                <code className="font-mono text-xs text-[var(--accent-ink)]">
+                  {lastRunCommand.split('\n')[0].slice(0, 48)}
+                </code>
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={onSendLastRunOutput}
+                className="ui-press inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-xs font-semibold text-[var(--accent-on-solid)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
+              >
+                <SendToBack className="h-3 w-3" />
+                {t.sendLastRunToTutor}
+              </button>
+              <button
+                type="button"
+                onClick={onDismissLastRun}
+                className="ui-press rounded-md p-1 text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Explicitly attached Terminal Output preview */}
+        {attachedTerminalOutput && (
+          <div className="flex items-start justify-between gap-2 rounded-xl bg-[var(--status-ok-bg)] px-3.5 py-2.5 text-xs text-[var(--status-ok-ink)]">
+            <div className="min-w-0 flex-1">
+              <div className="mb-1 flex items-center gap-1.5 font-medium">
+                <Terminal className="h-3.5 w-3.5" />
+                {t.attachedNextBanner}
+              </div>
+              <pre className="max-h-20 overflow-hidden text-ellipsis whitespace-pre-wrap font-mono text-xs text-[var(--ink-secondary)]">
+                {attachedTerminalOutput.slice(-360)}
+              </pre>
+            </div>
+            <button
+              type="button"
+              onClick={onClearAttachedTerminal}
+              className="ui-press rounded-md p-1 text-[var(--ink-muted)] hover:bg-black/10 hover:text-[var(--ink-primary)]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        <ComposerBar
+          selectedTutor={selected}
+          onChooseTutor={props.onChooseTutor}
+          locale={locale}
+          hasMessages={messages.length > 0}
+          draftInput={draftInput}
+          isBusy={isBusy}
+          reducedMotion={reducedMotion}
+          activeAgentId={activeAgentId}
+          activeModelId={activeModelId}
+          activeReasoningEffort={activeReasoningEffort}
+          activeThinkingEnabled={activeThinkingEnabled}
+          agents={agents}
+          availableModels={availableModels}
+          availableEfforts={availableEfforts}
+          probingModels={probingModels}
+          onRefreshModels={onRefreshModels}
+          agentLiveStatus={agentLiveStatus}
+          agentStatusDetail={agentStatusDetail}
+          autoAttachTerminal={autoAttachTerminal}
+          terminalLineCount={terminalLineCount}
+          onDraftInputChange={onDraftInputChange}
+          onChangeAgent={onChangeAgent}
+          onChangeModel={onChangeModel}
+          onChangeReasoningEffort={onChangeReasoningEffort}
+          onToggleThinking={onToggleThinking}
+          onToggleAutoAttachTerminal={onToggleAutoAttachTerminal}
+          onQuickVisualize={onQuickVisualize}
+          onSendMessage={onSendMessage}
+          onCancelTurn={onCancelTurn}
+          isTouchMobile={isTouchMobile}
+          isMobileKeyboardOpen={isMobileKeyboardOpen}
+          voiceStatus={voiceStatus}
+          onVoiceStatusChange={onVoiceStatusChange}
+        />
+      </div>
+    </div>
+  );
+
   return (
     <main className="relative flex h-full min-w-0 flex-1 flex-col bg-[var(--bg-canvas)]">
       {/* Screen reader polite announcement on turn completion */}
@@ -554,97 +672,39 @@ export function TutorPane(props: TutorPaneProps) {
         {liveAnnouncement}
       </div>
 
-      {/* Single-Line Instrument Top Bar */}
-      <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[var(--hairline)] bg-[var(--bg-canvas)] px-4">
+      <header className={`workspace-header ${welcome ? 'hidden lg:flex' : 'flex'}`}>
         <div className="flex min-w-0 items-center gap-2">
           {!desktopSidebarOpen && (
-            <button
-              type="button"
-              onClick={onToggleDesktopSidebar}
-              title={t.showSidebar}
-              aria-label={t.showSidebar}
-              className="ui-press hidden h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)] lg:inline-flex"
-            >
-              <PanelLeftOpen className="h-4 w-4" />
-              <span>{t.appName}</span>
-            </button>
+            <Button className="hidden lg:flex" icon={<PanelLeftOpen />} variant="ghost"
+              onClick={onToggleDesktopSidebar} aria-label={t.showSidebar} />
           )}
-          {session ? (
-            <div
-              className="truncate text-[13.5px] font-medium tracking-tight text-[var(--ink-primary)]"
-              title={session.title}
-            >
-              {formatSessionDisplayTitle(session.title)}
-            </div>
-          ) : (
-            <div className="truncate text-[13.5px] font-medium tracking-tight text-[var(--ink-muted)]">
-              {t.newSession}
-            </div>
-          )}
+          <span className="truncate text-sm font-medium" title={session?.title}>
+            {session ? formatSessionDisplayTitle(session.title) : zh ? '学习工作台' : 'Workspace'}
+          </span>
         </div>
-
-        <div className="flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            onClick={onOpenProfileModal}
-            title={t.profileBtnTitle}
-            aria-label={t.profileBtnLabel}
-            className="ui-press hidden h-8 items-center gap-1 rounded-lg px-2 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)] lg:inline-flex"
-          >
-            <UserCog className="h-3.5 w-3.5 text-[var(--accent-ink)]" />
-            <span>{t.profileBtnLabel}</span>
-          </button>
-
-          <div className="mx-0.5 hidden h-4 w-px bg-[var(--hairline)] sm:block" />
-
+        <div className="flex shrink-0 items-center gap-1">
           {messages.length > 0 && (
-            <button
-              type="button"
-              onClick={onExportNotes}
-              title={t.exportNotes}
-              aria-label={t.exportNotes}
-              className="ui-press inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)]"
-            >
-              <Download className="h-4 w-4" />
-            </button>
+            <Tooltip content={t.exportNotes}>
+              <Button icon={<Download />} variant="ghost" onClick={onExportNotes} aria-label={t.exportNotes} />
+            </Tooltip>
           )}
-
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            title={theme === 'dark' ? t.switchToLightTheme : t.switchToDarkTheme}
-            aria-label={theme === 'dark' ? t.switchToLightTheme : t.switchToDarkTheme}
-            className="ui-press hidden h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)] lg:inline-flex"
-          >
-            {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleLocale}
-            title={locale === 'zh' ? 'Switch to English' : '切换为中文'}
-            className="ui-press hidden h-8 items-center gap-1 rounded-lg px-2 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)] lg:inline-flex"
-          >
-            <Languages className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
-            <span>{locale === 'zh' ? 'EN' : '中文'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleDesktopLab}
-            title={desktopLabOpen ? t.collapseLab : t.showLab}
-            aria-label={desktopLabOpen ? t.collapseLab : t.showLab}
-            className="ui-press hidden h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)] lg:inline-flex"
-          >
-            {desktopLabOpen ? (
-              <PanelRightClose className="h-4 w-4" />
-            ) : (
-              <>
-                <PanelRightOpen className="h-4 w-4 text-[var(--status-ok-ink)]" />
-                <span>{t.labToggle}</span>
-              </>
-            )}
-          </button>
+          <div className="hidden items-center gap-1 lg:flex">
+            <Tooltip content={t.profileBtnTitle}>
+              <Button icon={<UserCog />} variant="ghost" aria-label={t.profileBtnLabel} onClick={onOpenProfileModal} />
+            </Tooltip>
+            <Button variant="ghost" onClick={onToggleTheme} icon={theme === 'dark' ? <Sun /> : <Moon />}
+              aria-label={theme === 'dark' ? t.switchToLightTheme : t.switchToDarkTheme} />
+            <Button variant="ghost" size="sm" onClick={onToggleLocale}
+              title={zh ? 'Switch to English' : '切换为中文'}>{zh ? 'EN' : '中文'}</Button>
+            <span className="mx-2 h-4 w-px bg-border" />
+            <Button variant={desktopLabOpen ? 'primary' : 'secondary'} size="sm"
+              icon={desktopLabOpen ? <PanelRightClose /> : <Terminal />}
+              title={desktopLabOpen ? t.collapseLab : t.showLab}
+              aria-label={desktopLabOpen ? t.collapseLab : t.showLab} aria-expanded={desktopLabOpen}
+              onClick={onToggleDesktopLab}>
+              <span className="hidden @min-[500px]/workspace:inline">{zh ? '实践终端' : 'Linux lab'}</span>
+            </Button>
+          </div>
         </div>
       </header>
 
@@ -753,73 +813,57 @@ export function TutorPane(props: TutorPaneProps) {
       <div
         ref={scrollContainerRef}
         onScroll={handleScroll}
-        className="@container relative min-h-0 flex-1 overflow-y-auto px-3.5 py-4 sm:px-5 sm:py-6"
+        className={`@container relative min-h-0 flex-1 overflow-y-auto px-3.5 py-4 sm:px-5 sm:py-6 ${welcome ? 'start-page' : ''}`}
       >
-        <div className="mx-auto max-w-[740px] space-y-6">
+        <div className="mx-auto w-full max-w-[740px] space-y-6">
           {welcome && (
-            <div className="pt-1 pb-2">
-              <div className="welcome mb-5">
-                <h1 className="text-[clamp(22px,4.6cqw,32px)] font-semibold tracking-tight leading-[1.3] text-[var(--ink-primary)]">
-                  {t.welcomeTitle}
-                </h1>
-                <p className="mt-2 max-w-2xl text-[13.5px] leading-relaxed text-[var(--ink-secondary)]">
-                  {t.welcomeSubtitle}
-                </p>
+            <div className="welcome">
+              <div className="intro">
+                <LabMark className="lab-mark" />
+                <h1>{t.welcomeTitle}</h1>
+                <p>{t.welcomeSubtitle}</p>
               </div>
-
-              <div className="mb-3 flex flex-wrap items-center gap-2">
-                <input
-                  type="text"
-                  aria-label={t.topicsDomainPlaceholder}
-                  value={topicFocusDomain}
-                  disabled={refreshingTopics}
-                  onChange={(e) => onTopicFocusDomainChange(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.nativeEvent.isComposing && !refreshingTopics && !isBusy) {
-                      e.preventDefault();
-                      onRefreshTopics();
-                    }
-                  }}
-                  placeholder={t.topicsDomainPlaceholder}
-                  className="min-w-[150px] flex-1 rounded-[10px] bg-[var(--bg-pane)] px-3 py-2 text-xs text-[var(--ink-primary)] outline-none ring-1 ring-[var(--hairline)] transition focus:ring-[var(--accent-ring)] disabled:opacity-50"
-                />
-                <div className="flex items-center gap-1.5">
-                  {aiTopics && aiTopics.length > 0 && (
-                    <>
-                      <span className="rounded-lg bg-[var(--accent-soft)] px-2 py-1 text-xs font-medium text-[var(--accent-ink)]">
-                        {t.topicsAiBadge}
-                      </span>
-                      <button
-                        type="button"
-                        disabled={refreshingTopics}
-                        onClick={onResetTopics}
-                        className="ui-press rounded-lg px-2 py-1.5 text-xs font-medium text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)] disabled:opacity-45"
-                      >
-                        {t.topicsResetDefaultBtn}
-                      </button>
-                    </>
+              {inlineComposer && composer}
+              <div className="flex items-center justify-between gap-1 pb-3 pt-6">
+                <h2 className="pl-1 text-[13px] font-medium text-muted-foreground">
+                  {aiTopics?.length ? t.topicsAiBadge : zh ? '推荐主题' : 'Suggested topics'}
+                </h2>
+                <div className="flex items-center gap-1">
+                  {!!aiTopics?.length && (
+                    <Button variant="quiet" size="sm" disabled={refreshingTopics} onClick={onResetTopics}>
+                      {t.topicsResetDefaultBtn}
+                    </Button>
                   )}
-                  <button
-                    type="button"
-                    disabled={refreshingTopics || isBusy}
-                    onClick={onRefreshTopics}
-                    className="ui-press inline-flex items-center gap-1.5 rounded-[10px] bg-[var(--accent-soft)] px-3 py-2 text-xs font-semibold text-[var(--accent-ink)] hover:bg-[var(--accent-soft-hover)] disabled:opacity-55"
+                  <Popover
+                    open={topicPicker}
+                    onOpenChange={setTopicPicker}
+                    aria-label={t.topicsRefreshBtn}
+                    align="end"
+                    className="w-80 max-w-[90vw]"
+                    trigger={
+                      <Button icon={<RefreshCw />} size="sm" variant="ghost" disabled={isBusy || refreshingTopics}
+                        loading={refreshingTopics}>
+                        {refreshingTopics ? t.topicsRefreshingBtn : zh ? '定制主题' : 'Customize'}
+                      </Button>
+                    }
                   >
-                    <RefreshCw
-                      className={`h-3.5 w-3.5 ${
-                        refreshingTopics && !reducedMotion ? 'animate-spin' : ''
-                      }`}
-                    />
-                    <span>{refreshingTopics ? t.topicsRefreshingBtn : t.topicsRefreshBtn}</span>
-                  </button>
+                    <form className="space-y-3" onSubmit={event => {
+                      event.preventDefault();
+                      if (refreshingTopics || isBusy) return;
+                      setTopicPicker(false);
+                      onRefreshTopics();
+                    }}>
+                      <label htmlFor="topic-focus" className="block text-sm font-medium">
+                        {zh ? '想探索哪个方向？' : 'Choose an area to explore'}
+                      </label>
+                      <Input id="topic-focus" value={topicFocusDomain} placeholder={t.topicsDomainPlaceholder}
+                        onChange={event => onTopicFocusDomainChange(event.target.value)} />
+                      <Button type="submit" className="w-full">{t.topicsRefreshBtn}</Button>
+                    </form>
+                  </Popover>
                 </div>
               </div>
-
-              <div
-                className={`grid grid-cols-1 gap-2.5 transition-opacity duration-200 @min-[480px]:grid-cols-2 ${
-                  refreshingTopics ? 'pointer-events-none opacity-55' : 'opacity-100'
-                }`}
-              >
+              <div className={`topic-grid ${refreshingTopics ? 'opacity-50' : ''}`}>
                 {displayedTopics.slice(0, allTopics ? undefined : 4).map((topic, idx) => (
                   <button
                     key={topic.id}
@@ -833,23 +877,15 @@ export function TutorPane(props: TutorPaneProps) {
                         ? ({ ['--stagger-i' as string]: idx } as React.CSSProperties)
                         : undefined
                     }
-                    className={`topic-card ui-press group min-w-0 rounded-2xl px-4 py-3 text-left ${
-                      shouldAnimateWelcome ? 'ui-stagger-in' : ''
-                    }`}
+                    className={`topic-card group ${shouldAnimateWelcome ? 'ui-stagger-in' : ''}`}
+                    title={topic.description}
                   >
-                    <div>
-                      <div className="flex items-center gap-2 text-xs font-medium text-[var(--ink-secondary)]">
-                        <TopicIcon id={topic.id} />
-                        <span className="truncate">{topic.tag}</span>
-                        <ArrowUpRight className="ml-auto size-4 shrink-0 text-[var(--ink-muted)] opacity-60 group-hover:text-[var(--accent-ink)] group-hover:opacity-100" />
-                      </div>
-                      <div className="mt-2 text-[15px] font-semibold leading-snug text-[var(--ink-primary)]">
-                        {topic.title}
-                      </div>
-                      <div className="mt-1 line-clamp-2 text-[12.5px] leading-relaxed text-[var(--ink-muted)]">
-                        {topic.description}
-                      </div>
-                    </div>
+                    <TopicIcon id={topic.id} />
+                    <span className="min-w-0">
+                      <span className="block text-xs text-muted-foreground">{topic.tag}</span>
+                      <span className="mt-1 block text-sm font-medium leading-snug">{topic.title}</span>
+                    </span>
+                    <ArrowUpRight className="ml-auto size-4 shrink-0 text-muted-foreground group-hover:text-[var(--accent-ink)]" />
                   </button>
                 ))}
               </div>
@@ -923,8 +959,8 @@ export function TutorPane(props: TutorPaneProps) {
                 </div>
               ) : (
                 <article className="w-full min-w-0 max-w-full">
-                  <div className="mb-2 flex items-center gap-2 text-xs text-[var(--ink-muted)]">
-                    <Orbit className="size-4 shrink-0 text-[var(--accent-ink)]" />
+                  <div className="mb-3 flex items-center gap-2 text-[13px] text-muted-foreground">
+                    <LabMark className="size-6 shrink-0" />
                     <span className="font-semibold text-[var(--ink-secondary)]">
                       {tutors[msg.tutorId ?? 'socrates'][locale]}
                       {session?.tutorSelectionReason && msg.id === messages.find(m => m.role === 'assistant')?.id && (
@@ -989,7 +1025,7 @@ export function TutorPane(props: TutorPaneProps) {
           {/* Active Streaming Assistant Document Stream */}
           {streaming && (
             <article className="flex w-full min-w-0 max-w-full flex-col items-start" aria-busy={!streaming.isDone}>
-              <div className="mb-2 flex items-center gap-2 text-xs text-[var(--ink-muted)]">
+              <div className="mb-3 flex items-center gap-2 text-[13px] text-muted-foreground">
                 <span
                   aria-hidden="true"
                   className={`h-2 w-2 rounded-full bg-[var(--accent)] ${
@@ -1056,148 +1092,7 @@ export function TutorPane(props: TutorPaneProps) {
         </div>
       </div>
 
-      {/* Composer Footer (Clean surface dock + anchored Jump-to-Latest pill) */}
-      <div
-        className={`relative shrink-0 ${
-          isMobileKeyboardOpen
-            ? 'bg-[var(--bg-canvas)] px-2 pt-1 pb-[2px] sm:px-5'
-            : 'bg-gradient-to-t from-[var(--bg-canvas)] via-[var(--bg-canvas)]/95 to-transparent px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 sm:pb-4'
-        }`}
-      >
-        {showJumpLatest && (messages.length > 0 || streaming) && (
-          <div className="pointer-events-none absolute right-0 bottom-full left-0 z-20 mb-2 flex justify-center">
-            <button
-              type="button"
-              onClick={jumpToLatest}
-              className="ui-press pointer-events-auto inline-flex items-center gap-1.5 rounded-full bg-[var(--bg-elevated)] px-3.5 py-1.5 text-xs font-medium text-[var(--ink-primary)] shadow-lg ring-1 ring-[var(--hairline-strong)] hover:text-[var(--accent-ink)]"
-            >
-              <ArrowDown className="h-3.5 w-3.5" />
-              <span>{t.jumpToLatest}</span>
-            </button>
-          </div>
-        )}
-        <div
-          className={`mx-auto max-w-[740px] ${
-            isMobileKeyboardOpen ? 'space-y-1.5' : 'space-y-2.5'
-          }`}
-        >
-          {/* Quick Socratic Action Strip (Single-row, lightweight, non-duplicative) */}
-          {messages.length > 0 && !isMobileKeyboardOpen && (
-            <div className="no-scrollbar flex flex-nowrap items-center gap-1 overflow-x-auto pb-0.5">
-              {SOCRATIC_QUICK_ACTIONS.filter((a) => a.id !== 'visualize').map((action) => (
-                <button
-                  key={action.id}
-                  type="button"
-                  disabled={isBusy}
-                  onClick={() => {
-                    if (selected === 'feynman' && action.id === 'unsure') {
-                      onSendMessage(zh ? '请换一种更简单的类比，再让我复述。' : 'Use a simpler analogy, then ask me to explain it back.');
-                    } else if (selected === 'feynman' && action.id === 'exercise') {
-                      onSendMessage(zh ? '请先解释一个小实验的原理，再带我在终端验证。' : 'Explain a small experiment, then guide me through it in the terminal.');
-                    } else {
-                      onSendMessage(action.prompt[locale]);
-                    }
-                  }}
-                  className="ui-press shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-medium text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)] disabled:opacity-45"
-                >
-                  {action.label[locale]}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {/* Closed-loop banner right after user clicked "Run in Lab" */}
-          {lastRunCommand && (
-            <div className="flex items-center justify-between gap-2 rounded-xl bg-[var(--accent-soft)] px-3.5 py-2 text-xs text-[var(--ink-primary)]">
-              <div className="flex min-w-0 items-center gap-2">
-                <Terminal className="h-3.5 w-3.5 shrink-0 text-[var(--accent-ink)]" />
-                <span className="truncate">
-                  {t.lastRunPrompt}:{' '}
-                  <code className="font-mono text-xs text-[var(--accent-ink)]">
-                    {lastRunCommand.split('\n')[0].slice(0, 48)}
-                  </code>
-                </span>
-              </div>
-              <div className="flex shrink-0 items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={isBusy}
-                  onClick={onSendLastRunOutput}
-                  className="ui-press inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-xs font-semibold text-[var(--accent-on-solid)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
-                >
-                  <SendToBack className="h-3 w-3" />
-                  {t.sendLastRunToTutor}
-                </button>
-                <button
-                  type="button"
-                  onClick={onDismissLastRun}
-                  className="ui-press rounded-md p-1 text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)]"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Explicitly attached Terminal Output preview */}
-          {attachedTerminalOutput && (
-            <div className="flex items-start justify-between gap-2 rounded-xl bg-[var(--status-ok-bg)] px-3.5 py-2.5 text-xs text-[var(--status-ok-ink)]">
-              <div className="min-w-0 flex-1">
-                <div className="mb-1 flex items-center gap-1.5 font-medium">
-                  <Terminal className="h-3.5 w-3.5" />
-                  {t.attachedNextBanner}
-                </div>
-                <pre className="max-h-20 overflow-hidden text-ellipsis whitespace-pre-wrap font-mono text-xs text-[var(--ink-secondary)]">
-                  {attachedTerminalOutput.slice(-360)}
-                </pre>
-              </div>
-              <button
-                type="button"
-                onClick={onClearAttachedTerminal}
-                className="ui-press rounded-md p-1 text-[var(--ink-muted)] hover:bg-black/10 hover:text-[var(--ink-primary)]"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          )}
-
-          <ComposerBar
-            selectedTutor={selected}
-            onChooseTutor={props.onChooseTutor}
-            locale={locale}
-            hasMessages={messages.length > 0}
-            draftInput={draftInput}
-            isBusy={isBusy}
-            reducedMotion={reducedMotion}
-            activeAgentId={activeAgentId}
-            activeModelId={activeModelId}
-            activeReasoningEffort={activeReasoningEffort}
-            activeThinkingEnabled={activeThinkingEnabled}
-            agents={agents}
-            availableModels={availableModels}
-            availableEfforts={availableEfforts}
-            probingModels={probingModels}
-            onRefreshModels={onRefreshModels}
-            agentLiveStatus={agentLiveStatus}
-            agentStatusDetail={agentStatusDetail}
-            autoAttachTerminal={autoAttachTerminal}
-            terminalLineCount={terminalLineCount}
-            onDraftInputChange={onDraftInputChange}
-            onChangeAgent={onChangeAgent}
-            onChangeModel={onChangeModel}
-            onChangeReasoningEffort={onChangeReasoningEffort}
-            onToggleThinking={onToggleThinking}
-            onToggleAutoAttachTerminal={onToggleAutoAttachTerminal}
-            onQuickVisualize={onQuickVisualize}
-            onSendMessage={onSendMessage}
-            onCancelTurn={onCancelTurn}
-            isTouchMobile={isTouchMobile}
-            isMobileKeyboardOpen={isMobileKeyboardOpen}
-            voiceStatus={voiceStatus}
-            onVoiceStatusChange={onVoiceStatusChange}
-          />
-        </div>
-      </div>
+      {!inlineComposer && composer}
     </main>
   );
 }

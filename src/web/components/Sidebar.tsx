@@ -1,10 +1,11 @@
-import { Button } from './knowns/Button.js';
+import { LabMark } from './LabMark.js';
+import { Input } from './knowns/ui/input.js';
+import { Button } from './knowns/ui/button.js';
 import { SidebarHeader, SidebarContent, SidebarFooter } from './knowns/Sidebar.js';
 import { tutors } from '../../shared/tutors/registry.js';
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
-  Orbit,
   History,
   Check,
   LogOut,
@@ -131,9 +132,7 @@ export function Sidebar({
       <SidebarHeader>
         <div className="flex h-14 shrink-0 items-center justify-between px-1">
           <div className="flex min-w-0 items-center gap-2.5">
-            <div className="flex size-8 shrink-0 items-center justify-center rounded-[10px] bg-[var(--accent)] text-[var(--accent-on-solid)]">
-              <Orbit className="size-5" />
-            </div>
+            <LabMark className="size-9 shrink-0" />
             <span className="truncate text-base font-semibold tracking-tight text-[var(--ink-primary)]">
               {t.appName}
             </span>
@@ -163,29 +162,17 @@ export function Sidebar({
           </div>
         </div>
 
-        <Button
-          type="button"
-          onClick={onCreate}
-          size="lg" className="w-full"
-        >
-          <Plus className="size-4" />
-          <span>{t.newSession}</span>
+        <Button onClick={onCreate} size="lg" icon={<Plus />} className="w-full justify-start">
+          {t.newSession}
         </Button>
-
-        <div className="relative">
-          <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
-          <input
-            type="text"
-            aria-label={t.searchHistory}
-            onKeyDown={event => {
-              if (event.key === 'Escape') setQuery('');
-            }}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={t.searchHistory}
-            className="h-9 w-full rounded-[10px] bg-[var(--bg-canvas)]/70 py-1.5 pr-3 pl-8.5 text-xs text-[var(--ink-primary)] outline-none ring-1 ring-[var(--hairline)] transition focus:bg-[var(--bg-canvas)] focus:ring-[var(--accent-ring)]"
-          />
-        </div>
+        <Input
+          type="search"
+          icon={<Search className="size-4" />}
+          aria-label={t.searchHistory}
+          value={query}
+          onChange={event => setQuery(event.target.value)}
+          placeholder={t.searchHistory}
+        />
       </SidebarHeader>
       <SidebarContent>
         <div className="flex items-center gap-2 px-2 text-xs font-medium text-[var(--ink-muted)]">
@@ -194,7 +181,7 @@ export function Sidebar({
           <span className="ml-auto tabular-nums">{filtered.length}</span>
         </div>
         {filtered.length === 0 ? (
-          <div className="px-4 py-10 text-center text-xs leading-relaxed text-[var(--ink-muted)]">
+          <div className="mx-1 rounded-xl border border-dashed border-border px-4 py-6 text-center text-xs leading-relaxed text-muted-foreground">
             {sessions.length === 0 ? t.noSessionsYet : t.noMatchingSessions}
           </div>
         ) : (

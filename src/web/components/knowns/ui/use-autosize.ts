@@ -1,4 +1,4 @@
-import { useLayoutEffect, type RefObject } from 'react';
+import { useLayoutEffect, type RefObject } from "react";
 
 /**
  * Grows a textarea with its content, up to `maxRows` lines, then scrolls. Re-measures when
@@ -14,10 +14,10 @@ export function useAutosize(ref: RefObject<HTMLTextAreaElement | null>, value: s
       const line = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.5 || 21;
       const pad = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
       const max = line * Math.max(1, maxRows) + pad;
-      el.style.height = 'auto';
+      el.style.height = "auto";
       const full = el.scrollHeight;
       el.style.height = `${Math.min(full, max)}px`;
-      el.style.overflowY = full > max + 1 ? 'auto' : 'hidden';
+      el.style.overflowY = full > max + 1 ? "auto" : "hidden";
     };
     fit();
     const ro = new ResizeObserver(() => {

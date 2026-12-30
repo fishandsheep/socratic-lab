@@ -1,0 +1,117 @@
+.workspace-header {
+  height: 60px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 24px;
+}
+
+.start-page {
+  display: flex;
+  flex-direction: column;
+  background: radial-gradient(ellipse 56% 40% at 50% 23%, color-mix(in srgb, var(--accent) 5%, transparent), transparent);
+}
+
+.start-page > div {
+  margin-block: auto;
+}
+
+.welcome {
+  padding-bottom: clamp(10px, 5vh, 62px);
+}
+
+.intro {
+  margin: 0 auto 30px;
+  text-align: center;
+}
+
+.lab-mark {
+  width: clamp(72px, 11vh, 116px);
+  margin: 0 auto 18px;
+}
+
+.intro h1 {
+  font-size: clamp(26px, 5.4cqw, 42px);
+  font-weight: 600;
+  letter-spacing: -.055em;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+
+.intro p {
+  margin: 12px auto 0;
+  max-width: 60ch;
+  color: var(--ink-muted);
+  font-size: 14px;
+  line-height: 1.65;
+  text-wrap: balance;
+}
+
+.kn-composer {
+  container-type: inline-size;
+}
+
+.inline-composer .kn-composer {
+  border-radius: 21px;
+  padding: 5px;
+}
+
+.inline-composer textarea {
+  min-height: 86px;
+  font-size: 16px;
+}
+
+.topic-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.topic-card {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 16px;
+  text-align: left;
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  background: var(--bg-canvas);
+  box-shadow: 0 1px 3px #00000007;
+  overflow-wrap: anywhere;
+  transition: border-color 150ms, background-color 150ms;
+}
+
+.topic-card:is(:enabled:hover, :focus-visible) {
+  border-color: var(--accent-ring);
+  background: var(--accent-soft);
+}
+
+@container (width < 530px) {
+  .topic-grid { grid-template-columns: minmax(0, 1fr); }
+  .topic-card { padding: 12px 14px; }
+  .intro { margin-bottom: 12px; }
+  .intro p { font-size: 13px; }
+  .lab-mark { width: 66px; margin-bottom: 12px; }
+  .composer-tools { padding-inline: 6px; }
+  .composer-tools button { padding-inline: 6px; }
+  .composer-tools > div { gap: 1px; }
+}
+
+@media (width >= 64rem) {
+  .lab-panel {
+    padding: 10px;
+    background: var(--bg-pane);
+  }
+
+  .lab-panel > section {
+    border-radius: 15px;
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+}
+
+@media (width < 64rem) {
+  .workspace-header { height: 42px; padding-inline: 14px; }
+  .welcome { padding-bottom: 0; }
+}

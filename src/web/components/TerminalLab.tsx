@@ -1,3 +1,6 @@
+import { Menu } from './knowns/ui/menu.js';
+import { Button } from './knowns/ui/button.js';
+import { Tooltip } from './knowns/ui/tooltip.js';
 import {
   forwardRef,
   useCallback,
@@ -13,7 +16,6 @@ import { Terminal as XTerm } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import {
   AlertTriangle,
-  Check,
   ChevronDown,
   Cpu,
   Ellipsis,
@@ -228,32 +230,12 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
     const [installedTools, setInstalledTools] = useState<string[]>([]);
     const [diskFree, setDiskFree] = useState<{ avail: string; usedPct: number } | null>(null);
     const [isProvisioning, setIsProvisioning] = useState(false);
-    const [distroMenuOpen, setDistroMenuOpen] = useState(false);
-    const distroMenuRef = useRef<HTMLDivElement | null>(null);
 
     layoutRef.current = layout;
     activePaneIdRef.current = activePaneId;
 
     const paneIds = listPaneIds(layout);
     const paneCount = paneIds.length;
-
-    useEffect(() => {
-      if (!distroMenuOpen) return;
-      const onDown = (e: MouseEvent) => {
-        if (distroMenuRef.current && !distroMenuRef.current.contains(e.target as Node)) {
-          setDistroMenuOpen(false);
-        }
-      };
-      const onKey = (e: KeyboardEvent) => {
-        if (e.key === 'Escape') setDistroMenuOpen(false);
-      };
-      document.addEventListener('mousedown', onDown);
-      window.addEventListener('keydown', onKey);
-      return () => {
-        document.removeEventListener('mousedown', onDown);
-        window.removeEventListener('keydown', onKey);
-      };
-    }, [distroMenuOpen]);
 
     const publishEnv = useCallback(
       (patch: Partial<LabEnvironmentState>) => {
@@ -1640,7 +1622,7 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
         <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--hairline)] bg-[var(--bg-pane)] px-3.5">
           <div className="flex min-w-0 items-center gap-2">
             <TerminalSquare className="size-6 shrink-0 rounded-md bg-[var(--status-ok-bg)] p-1 text-[var(--status-ok-ink)]" />
-            <span className="shrink-0 whitespace-nowrap text-[13.5px] font-semibold tracking-tight text-[var(--ink-primary)]">
+            <span className="hidden shrink-0 whitespace-nowrap text-[13.5px] font-semibold tracking-tight text-[var(--ink-primary)] @min-[378px]:inline">
               {t.labTitle}
             </span>
             <span
@@ -1669,56 +1651,21 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
               </span>
             </span>
 
-            {/* Custom Sleek Distro Popover Pill */}
-            <div ref={distroMenuRef} className="relative">
-              <button
-                type="button"
-                onClick={() => setDistroMenuOpen((v) => !v)}
-                aria-expanded={distroMenuOpen}
-                aria-label="Linux distro"
-                className="ui-press inline-flex h-7 items-center gap-1 rounded-lg bg-[var(--bg-surface)] px-2 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-surface-hover)]"
-              >
-                <span>{distro === 'alpine' ? 'Alpine' : 'Base'}</span>
-                <ChevronDown
-                  className={`h-3.5 w-3.5 text-[var(--ink-muted)] transition-transform duration-200 ${
-                    distroMenuOpen ? 'rotate-180' : ''
-                  }`}
-                />
-              </button>
-              {distroMenuOpen && (
-                <div className="ui-popover-down absolute top-full left-0 z-40 mt-1.5 w-60 rounded-xl bg-[var(--bg-elevated)] p-1.5 shadow-2xl ring-1 ring-[var(--hairline-strong)]">
-                  {(
-                    [
-                      { id: 'alpine' as const, name: 'Alpine Linux', desc: t.distroAlpine },
-                      { id: 'base' as const, name: 'Base Linux', desc: t.distroBase },
-                    ] as const
-                  ).map((item) => {
-                    const active = distro === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => {
-                          setDistroMenuOpen(false);
-                          if (item.id !== distro) handleDistroChange(item.id);
-                        }}
-                        className={`ui-press flex w-full items-start justify-between gap-2 rounded-lg px-2.5 py-2 text-left ${
-                          active
-                            ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)]'
-                            : 'text-[var(--ink-primary)] hover:bg-[var(--bg-surface)]'
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <div className="text-xs font-semibold">{item.name}</div>
-                          <div className="mt-0.5 text-xs text-[var(--ink-muted)]">{item.desc}</div>
-                        </div>
-                        {active && <Check className="mt-0.5 h-3.5 w-3.5 shrink-0" />}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+            <Menu
+              aria-label="Linux distro"
+              trigger={
+                <Button size="sm" variant="ghost" iconRight={<ChevronDown />} aria-label="Linux distro">
+                  {distro === 'alpine' ? 'Alpine' : 'Base'}
+                </Button>
+              }
+              items={[
+                { id: 'alpine', label: 'Alpine Linux', description: t.distroAlpine, kind: 'radio', checked: distro === 'alpine' },
+                { id: 'base', label: 'Base Linux', description: t.distroBase, kind: 'radio', checked: distro === 'base' },
+              ]}
+              onSelect={({ id }) => {
+                if ((id === 'base' || id === 'alpine') && id !== distro) handleDistroChange(id);
+              }}
+            />
           </div>
 
           {/* Quiet Ghost Icon Group + Split Button + Send to Tutor Pill */}
@@ -1734,71 +1681,35 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
               <SquareSplitVertical className="h-3.5 w-3.5" />
             </button>
 
-            <details
-              className="relative"
-              onBlur={event => {
-                if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+            <Menu
+              aria-label={locale === 'zh' ? '终端操作' : 'Terminal actions'}
+              trigger={<Button variant="ghost" icon={<Ellipsis />}
+                aria-label={locale === 'zh' ? '终端操作' : 'Terminal actions'} />}
+              items={[
+                { id: 'clear', label: t.clear, icon: <Eraser /> },
+                { id: 'boot', label: bootState === 'ready' ? t.reboot : t.boot,
+                  icon: bootState === 'ready' ? <RotateCcw /> : <Play /> },
+                { id: 'sandbox', label: t.freshSandbox, description: t.freshSandboxTitle,
+                  disabled: bootState !== 'ready', icon: <FolderX />, danger: true },
+                ...(distro === 'alpine' ? [{ id: 'disk', label: t.resetDisk,
+                  description: t.resetDiskTitle, icon: <HardDrive />, danger: true }] : []),
+              ]}
+              onSelect={({ id }) => {
+                if (id === 'clear') handleClear();
+                if (id === 'boot') void bootKernel(distro);
+                if (id === 'sandbox') handleFreshSandbox();
+                if (id === 'disk') void handleResetDisk();
               }}
-              onKeyDown={event => {
-                if (event.key !== 'Escape') return;
-                event.currentTarget.open = false;
-                event.currentTarget.querySelector('summary')?.focus();
-              }}
-            >
-              <summary
-                aria-label={locale === 'zh' ? '终端操作' : 'Terminal actions'}
-                className="flex size-8 cursor-pointer list-none items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-surface)]"
-              >
-                <Ellipsis className="size-4" />
-              </summary>
-              <div
-                className="ui-popover-down absolute top-full -right-10 z-30 mt-2 flex w-48 flex-col rounded-xl bg-[var(--bg-elevated)] p-1.5 text-xs shadow-xl ring-1 ring-[var(--hairline-strong)]"
-                onClick={event => {
-                  if ((event.target as Element).closest('button')) event.currentTarget.closest('details')!.open = false;
-                }}
-              >
-                <button type="button" className="lab-action" onClick={handleClear}>
-                  <Eraser /> {t.clear}
-                </button>
-                <button type="button" className="lab-action" onClick={() => void bootKernel(distro)}>
-                  {bootState === 'ready' ? <RotateCcw /> : <Play />}
-                  {bootState === 'ready' ? t.reboot : t.boot}
-                </button>
-                <hr className="my-1 border-[var(--hairline)]" />
-                <button
-                  type="button"
-                  className="lab-action"
-                  disabled={bootState !== 'ready'}
-                  onClick={handleFreshSandbox}
-                  title={t.freshSandboxTitle}
-                >
-                  <FolderX /> {locale === 'zh' ? '清空会话目录' : 'Reset workspace'}
-                </button>
-                {distro === 'alpine' && (
-                  <button
-                    type="button"
-                    className="lab-action text-[var(--status-err-ink)]"
-                    onClick={() => void handleResetDisk()}
-                    title={t.resetDiskTitle}
-                  >
-                    <HardDrive /> {t.resetDisk}
-                  </button>
-                )}
-              </div>
-            </details>
+            />
 
             <div className="mx-1 h-4 w-px bg-[var(--hairline)]" />
 
-            <button
-              type="button"
-              onClick={() => onShareOutput(getRecentOutput())}
-              className="ui-press inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-surface-hover)]"
-              title={t.sendToTutorTitle}
-              aria-label={t.sendToTutor}
-            >
-              <SendToBack className="h-3.5 w-3.5 text-[var(--accent-ink)]" />
-              <span className="hidden @min-[410px]:inline">{t.sendToTutor}</span>
-            </button>
+            <Tooltip content={t.sendToTutorTitle}>
+              <Button variant="secondary" size="sm" aria-label={t.sendToTutor}
+                icon={<SendToBack />} onClick={() => onShareOutput(getRecentOutput())}>
+                <span className="hidden @min-[475px]:inline">{t.sendToTutor}</span>
+              </Button>
+            </Tooltip>
           </div>
         </div>
 

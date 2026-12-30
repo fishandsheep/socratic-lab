@@ -4,12 +4,13 @@ const STORAGE_KEY = 'socratic-lab-theme';
 
 export function getInitialTheme(): ThemeMode {
   if (typeof window === 'undefined') return 'dark';
-  return window.localStorage.getItem(STORAGE_KEY) === 'light' ? 'light' : 'dark';
+  return window.localStorage.getItem(STORAGE_KEY) === 'dark' ? 'dark' : 'light';
 }
 
 /** Applies the theme to <html data-theme="..."> and persists the choice. */
 export function applyTheme(theme: ThemeMode, persist = true): void {
   if (typeof document === 'undefined') return;
+  document.documentElement.classList.toggle('dark', theme === 'dark');
   document.documentElement.setAttribute('data-theme', theme);
   document.documentElement.style.colorScheme = theme;
   if (persist) window.localStorage.setItem(STORAGE_KEY, theme);

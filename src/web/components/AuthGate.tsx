@@ -1,4 +1,5 @@
-import { Button } from './knowns/Button.js';
+import { Input } from './knowns/ui/input.js';
+import { Button } from './knowns/ui/button.js';
 import { useState, type FormEvent } from 'react';
 import { Lock, ShieldCheck, KeyRound, Languages } from 'lucide-react';
 import type { Locale } from '../../shared/types.js';
@@ -74,18 +75,17 @@ export function AuthGate({ note, locale, onToggleLocale, onAuthenticated }: Auth
             >
               {t.authTokenLabel}
             </label>
-            <div className="relative">
-              <KeyRound className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]" />
-              <input
-                id="access-token"
-                type="password"
-                autoComplete="current-password"
-                value={token}
-                onChange={(e) => setToken(e.target.value)}
-                placeholder={t.authTokenPlaceholder}
-                className="w-full rounded-xl bg-[var(--bg-surface)] py-2.5 pr-3 pl-9 text-base text-[var(--ink-primary)] outline-none ring-1 ring-transparent transition focus:ring-[var(--accent-ring)] lg:text-sm"
-              />
-            </div>
+            <Input
+              size="lg"
+              icon={<KeyRound className="size-4" />}
+              id="access-token"
+              type="password"
+              autoComplete="current-password"
+              value={token}
+              onChange={event => setToken(event.target.value)}
+              placeholder={t.authTokenPlaceholder}
+              invalid={Boolean(error)}
+            />
           </div>
 
           {error && (

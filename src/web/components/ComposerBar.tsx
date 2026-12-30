@@ -1,3 +1,8 @@
+import { Popover } from './knowns/ui/popover.js';
+import { Input } from './knowns/ui/input.js';
+import { Menu } from './knowns/ui/menu.js';
+import { Button } from './knowns/ui/button.js';
+import { Spinner } from './knowns/ui/spinner.js';
 import { ChatComposer, ComposerInput } from './knowns/ChatComposer.js';
 import type { TutorSelection } from '../../shared/types.js';
 import { tutors } from '../../shared/tutors/registry.js';
@@ -334,7 +339,7 @@ export function ComposerBar({
 
   // Close popovers on outside click or Escape
   useEffect(() => {
-    if (!openMenu) return;
+    if (openMenu !== 'voice') return;
     const handlePointerDown = (e: MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
         setOpenMenu(null);
@@ -404,252 +409,6 @@ export function ComposerBar({
 
   return (
     <div ref={rootRef} className="relative">
-      {openMenu === 'tutor' && (
-        <div role="group" aria-label={tutorLabel}
-          className="ui-popover-up absolute bottom-full left-0 z-40 mb-2 w-64 max-w-full rounded-2xl bg-[var(--bg-elevated)] p-1.5 shadow-2xl ring-1 ring-[var(--hairline-strong)]">
-          {tutorOptions.map(({ id, label, hint }) => {
-            if (hasMessages && id === 'auto') return null;
-            const active = selectedTutor === id;
-            return (
-              <button key={id} type="button" aria-pressed={active} disabled={isBusy}
-                onClick={() => {
-                  setOpenMenu(null);
-                  if (!active) onChooseTutor?.(id);
-                }}
-                className={`ui-press flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm ${active
-                  ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)]'
-                  : 'text-[var(--ink-primary)] hover:bg-[var(--bg-surface-hover)]'}`}>
-                <span className="font-medium">{label}
-                  <span className="block text-xs font-normal text-[var(--ink-muted)]">{hint}</span>
-                </span>
-                {active && <Check className="h-4 w-4" />}
-              </button>
-            );
-          })}
-        </div>
-      )}
-      {/* Popover 1: 3-Tier Agent -> Provider -> Model Selector */}
-      {openMenu === 'model' && (
-        <div
-          role="dialog"
-          aria-label="Model selector"
-          className="ui-popover-up absolute bottom-full left-0 z-40 mb-2 w-[364px] max-w-[calc(100vw-2rem)] rounded-2xl bg-[var(--bg-elevated)] p-3 shadow-2xl ring-1 ring-[var(--hairline-strong)]"
-        >
-          {/* Tier 1: Agent Tabs */}
-          <div className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--bg-surface)] p-1">
-            {agents.map((ag) => {
-              const agMeta = AGENT_META[ag.id];
-              const isSelected = ag.id === activeAgentId;
-              return (
-                <button
-                  key={ag.id}
-                  type="button"
-                  disabled={isBusy}
-                  onClick={() => {
-                    if (ag.id !== activeAgentId) {
-                      onChangeAgent(ag.id);
-                    }
-                  }}
-                  title={ag.name}
-                  className={`ui-press flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium ${
-                    isSelected
-                      ? 'bg-[var(--bg-canvas)] text-[var(--ink-primary)] shadow-xs'
-                      : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-                  }`}
-                >
-                  <span
-                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                      ag.installed ? agMeta.dot : 'bg-[var(--ink-muted)]/50'
-                    }`}
-                  />
-                  <span className="truncate tabular-nums-mono">{agMeta.shortName}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          {currentAgent && (
-            <div className="mt-2 flex items-center justify-between px-1 text-xs text-[var(--ink-secondary)]">
-              <span>{locale === 'zh' ? `${availableModels.length} 个模型` : `${availableModels.length} models`}</span>
-              <button
-                type="button"
-                disabled={probingModels || !currentAgent.installed}
-                onClick={() => {
-                  setModelQuery('');
-                  onRefreshModels();
-                }}
-                className="ui-press inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 hover:bg-[var(--bg-surface)] disabled:opacity-60"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${probingModels ? 'animate-spin' : ''}`} />
-                {probingModels ? t.probingModels : locale === 'zh' ? '刷新模型' : 'Refresh models'}
-              </button>
-            </div>
-          )}
-
-          {currentAgent && !currentAgent.installed ? (
-            <div className="mt-2.5 rounded-xl bg-[var(--status-warn-bg)] px-3 py-2 text-xs leading-relaxed text-[var(--status-warn-ink)]">
-              <strong>{currentAgent.name}</strong> {t.notInstalledBanner}
-            </div>
-          ) : probingModels && availableModels.length === 0 ? (
-            <div className="flex items-center justify-center gap-2 py-6 text-xs text-[var(--ink-muted)]">
-              <Loader2 className={`h-3.5 w-3.5 ${reducedMotion ? '' : 'animate-spin'}`} />
-              <span>{t.probingModels}</span>
-            </div>
-          ) : (
-            <>
-              {/* Tier 2: Provider Filter Pills */}
-              {providerGroups.length > 0 && (
-                <div className="mt-2.5 flex flex-wrap items-center gap-1">
-                  {providerGroups.map((pg) => {
-                    const active = pg.id === activeProviderId && !modelQuery.trim();
-                    return (
-                      <button
-                        key={pg.id}
-                        type="button"
-                        onClick={() => {
-                          setSelectedProviderTab(pg.id);
-                          setModelQuery('');
-                        }}
-                        className={`ui-press rounded-lg px-2.5 py-1 text-xs font-medium ${
-                          active
-                            ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)]'
-                            : 'bg-[var(--bg-surface)] text-[var(--ink-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--ink-primary)]'
-                        }`}
-                      >
-                        {pg.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              {/* Search input when there are many models */}
-              {availableModels.length > 8 && (
-                <div className="relative mt-2">
-                  <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
-                  <input
-                    type="text"
-                    value={modelQuery}
-                    onChange={(e) => setModelQuery(e.target.value)}
-                    placeholder={t.modelSearchPlaceholder}
-                    className="w-full rounded-lg bg-[var(--bg-surface)] py-1.5 pr-2.5 pl-8 text-xs text-[var(--ink-primary)] outline-none focus:ring-1 focus:ring-[var(--accent-ring)]"
-                  />
-                </div>
-              )}
-
-              {/* Tier 3: Model List */}
-              <div className="mt-2 max-h-56 space-y-0.5 overflow-y-auto pr-0.5">
-                {visibleModels.map((m) => {
-                  const selected = m.id === effectiveModelId;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => {
-                        onChangeModel(m.id);
-                        setOpenMenu(null);
-                      }}
-                      className={`ui-press flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs ${
-                        selected
-                          ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)]'
-                          : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)]'
-                      }`}
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate font-medium">
-                          {m.displayName || m.name}
-                        </div>
-                        {modelQuery.trim() && (
-                          <div className="truncate text-xs text-[var(--ink-muted)]">
-                            {m.providerName}
-                          </div>
-                        )}
-                      </div>
-                      {selected && <Check className="h-3.5 w-3.5 shrink-0" />}
-                    </button>
-                  );
-                })}
-              </div>
-            </>
-          )}
-        </div>
-      )}
-
-      {/* Popover 2: Thinking Mode + Reasoning Effort */}
-      {openMenu === 'thinking' && (
-        <div
-          role="dialog"
-          aria-label={t.thinkingModeTitle}
-          className="ui-popover-up absolute bottom-full left-0 z-40 mb-2 w-[310px] max-w-[calc(100vw-2rem)] rounded-2xl bg-[var(--bg-elevated)] p-3.5 shadow-2xl ring-1 ring-[var(--hairline-strong)] sm:left-24"
-        >
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-primary)]">
-                <Brain className="h-3.5 w-3.5 text-[var(--accent-ink)]" />
-                <span>{t.thinkingModeTitle}</span>
-              </div>
-              <div className="mt-0.5 text-xs leading-relaxed text-[var(--ink-muted)]">
-                {fastOpenCode && !hasNoneEffort
-                  ? (zh ? '关闭后使用低推理档位并隐藏思考记录，此模型不支持完全关闭推理。' : 'Off uses low effort and hides the trace. This model cannot disable reasoning.')
-                  : t.thinkingModeDesc}
-              </div>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={activeThinkingEnabled}
-              disabled={isBusy}
-              onClick={onToggleThinking}
-              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-200 ${
-                activeThinkingEnabled ? 'bg-[var(--accent)]' : 'bg-[var(--bg-surface-active)]'
-              }`}
-            >
-              <span
-                className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform duration-200 ${
-                  activeThinkingEnabled ? 'translate-x-4.5' : 'translate-x-1'
-                }`}
-              />
-            </button>
-          </div>
-
-          {availableEfforts.length > 0 && (
-            <div
-              className={`mt-3 border-t border-[var(--hairline)] pt-3 transition-opacity ${
-                activeThinkingEnabled ? 'opacity-100' : 'opacity-50'
-              }`}
-            >
-              <div className="mb-2 text-xs font-medium text-[var(--ink-secondary)]">
-                {t.effortSectionTitle}
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {availableEfforts.map((eff) => {
-                  const selected = eff.id === effectiveEffortId;
-                  return (
-                    <button
-                      key={eff.id}
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => {
-                        onChangeReasoningEffort(eff.id);
-                        setOpenMenu(null);
-                      }}
-                      className={`ui-press rounded-lg px-2.5 py-1 text-xs font-medium ${
-                        selected
-                          ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)]'
-                          : 'bg-[var(--bg-surface)] text-[var(--ink-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--ink-primary)]'
-                      }`}
-                    >
-                      {eff.name}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Popover 3: Free Cloud Voice STT Configuration */}
       {openMenu === 'voice' && (
         <div
           role="dialog"
@@ -1033,109 +792,342 @@ export function ComposerBar({
 
         {/* Calm Single-Line Control Bar */}
         <div
-          className={`flex items-center justify-between gap-2 ${
+          className={`composer-tools flex items-center justify-between gap-1 ${
             isMobileKeyboardOpen ? 'px-2 pb-1.5' : 'px-3 pb-2.5'
           }`}
         >
           <div className="flex min-w-0 items-center gap-1">
             {onChooseTutor && (
-              <button type="button" aria-label={tutorLabel + ' · ' + tutorName}
-                title={tutorLabel + ' · ' + tutorName} disabled={isBusy}
-                aria-expanded={openMenu === 'tutor'}
-                onClick={() => setOpenMenu(prev => prev === 'tutor' ? null : 'tutor')}
-                className={`ui-press inline-flex shrink-0 items-center gap-1 rounded-xl px-2 py-1.5 text-xs font-medium disabled:opacity-50 ${openMenu === 'tutor'
-                  ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)]'
-                  : 'bg-[var(--bg-canvas)]/70 text-[var(--ink-primary)] hover:bg-[var(--bg-surface-hover)]'}`}>
-                <GraduationCap className="h-4 w-4 text-[var(--ink-secondary)]" />
-                <span className="hidden w-16 text-center sm:inline-block">{tutorName}</span>
-                <ChevronDown className={`h-3.5 w-3.5 text-[var(--ink-muted)] transition-transform ${openMenu === 'tutor' ? 'rotate-180' : ''}`} />
-              </button>
-            )}
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={() =>
-                setOpenMenu((prev) => (prev === 'model' ? null : 'model'))
-              }
-              aria-expanded={openMenu === 'model'}
-              aria-label="Select agent and model"
-              title={
-                selectedModel
-                  ? `${currentAgent?.name ?? activeAgentId} · ${selectedModel.providerName} / ${selectedModel.displayName || selectedModel.name}`
-                  : currentAgent?.name
-              }
-              className={`ui-press inline-flex min-w-0 max-w-[260px] items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs disabled:opacity-50 ${
-                openMenu === 'model'
-                  ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)]'
-                  : 'bg-[var(--bg-canvas)]/70 text-[var(--ink-primary)] hover:bg-[var(--bg-surface-hover)]'
-              }`}
-            >
-              <span
-                className={`h-1.5 w-1.5 shrink-0 rounded-full ${liveDotClass}`}
-                title={agentStatusDetail ?? agentLiveStatus}
+              <Menu
+                aria-label={tutorLabel}
+                open={openMenu === 'tutor'}
+                onOpenChange={open => setOpenMenu(open ? 'tutor' : null)}
+                trigger={
+                  <Button variant="ghost" size="sm" disabled={isBusy}
+                    aria-label={tutorLabel + ' · ' + tutorName}
+                    icon={<GraduationCap />} iconRight={<ChevronDown />}>
+                    <span className="hidden @min-[500px]:inline">{tutorName}</span>
+                  </Button>
+                }
+                items={tutorOptions.filter(({ id }) => !hasMessages || id !== 'auto')
+                  .map(({ id, label, hint }) => ({
+                    id, label, description: hint, kind: 'radio', checked: id === selectedTutor,
+                  }))}
+                onSelect={({ id }) => {
+                  const tutor = tutorOptions.find(item => item.id === id);
+                  if (tutor && tutor.id !== selectedTutor) onChooseTutor(tutor.id);
+                }}
               />
-              {showAgentPrefix && (
+            )}
+            <Popover
+              aria-label={locale === 'zh' ? '选择模型' : 'Model selector'}
+              open={openMenu === 'model'}
+              onOpenChange={open => setOpenMenu(open ? 'model' : null)}
+              side="top"
+              className="w-[364px] max-w-[calc(100vw-2rem)] overflow-y-auto p-3"
+              trigger={
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  aria-expanded={openMenu === 'model'}
+                  aria-label="Select agent and model"
+                  title={
+                    selectedModel
+                      ? `${currentAgent?.name ?? activeAgentId} · ${selectedModel.providerName} / ${selectedModel.displayName || selectedModel.name}`
+                      : currentAgent?.name
+                  }
+                  className={`ui-press inline-flex min-w-0 max-w-[260px] items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs disabled:opacity-50 ${
+                    openMenu === 'model'
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)]'
+                      : 'bg-[var(--bg-canvas)]/70 text-[var(--ink-primary)] hover:bg-[var(--bg-surface-hover)]'
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${liveDotClass}`}
+                    title={agentStatusDetail ?? agentLiveStatus}
+                  />
+                  {showAgentPrefix && (
+                    <>
+                      <span className="hidden shrink-0 tabular-nums-mono text-xs font-medium text-[var(--ink-secondary)] @min-[540px]:inline">
+                        {agentMeta.shortName}
+                      </span>
+                      <span aria-hidden="true" className="hidden text-[var(--ink-muted)] @min-[540px]:inline">
+                        /
+                      </span>
+                    </>
+                  )}
+                  <span className="min-w-0 truncate text-xs font-medium text-[var(--ink-primary)]">
+                    {modelDisplayLabel}
+                  </span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)] transition-transform duration-200 ${
+                      openMenu === 'model' ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+              }
+            >
+              {/* Tier 1: Agent Tabs */}
+              <div className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--bg-surface)] p-1">
+                {agents.map((ag) => {
+                  const agMeta = AGENT_META[ag.id];
+                  const isSelected = ag.id === activeAgentId;
+                  return (
+                    <button
+                      key={ag.id}
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => {
+                        if (ag.id !== activeAgentId) {
+                          onChangeAgent(ag.id);
+                        }
+                      }}
+                      title={ag.name}
+                      className={`ui-press flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium ${
+                        isSelected
+                          ? 'bg-[var(--bg-canvas)] text-[var(--ink-primary)] shadow-xs'
+                          : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                          ag.installed ? agMeta.dot : 'bg-[var(--ink-muted)]/50'
+                        }`}
+                      />
+                      <span className="truncate tabular-nums-mono">{agMeta.shortName}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {currentAgent && (
+                <div className="mt-2 flex items-center justify-between px-1 text-xs text-[var(--ink-secondary)]">
+                  <span>{locale === 'zh' ? `${availableModels.length} 个模型` : `${availableModels.length} models`}</span>
+                  <button
+                    type="button"
+                    disabled={probingModels || !currentAgent.installed}
+                    onClick={() => {
+                      setModelQuery('');
+                      onRefreshModels();
+                    }}
+                    className="ui-press inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 hover:bg-[var(--bg-surface)] disabled:opacity-60"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${probingModels ? 'animate-spin' : ''}`} />
+                    {probingModels ? t.probingModels : locale === 'zh' ? '刷新模型' : 'Refresh models'}
+                  </button>
+                </div>
+              )}
+
+              {currentAgent && !currentAgent.installed ? (
+                <div className="mt-2.5 rounded-xl bg-[var(--status-warn-bg)] px-3 py-2 text-xs leading-relaxed text-[var(--status-warn-ink)]">
+                  <strong>{currentAgent.name}</strong> {t.notInstalledBanner}
+                </div>
+              ) : probingModels && availableModels.length === 0 ? (
+                <div className="flex items-center justify-center gap-2 py-6 text-xs text-[var(--ink-muted)]">
+                  <Spinner label="" />
+                  <span>{t.probingModels}</span>
+                </div>
+              ) : (
                 <>
-                  <span className="hidden shrink-0 tabular-nums-mono text-xs font-medium text-[var(--ink-secondary)] sm:inline">
-                    {agentMeta.shortName}
-                  </span>
-                  <span aria-hidden="true" className="hidden text-[var(--ink-muted)] sm:inline">
-                    /
-                  </span>
+                  {/* Tier 2: Provider Filter Pills */}
+                  {providerGroups.length > 0 && (
+                    <div className="mt-2.5 flex flex-wrap items-center gap-1">
+                      {providerGroups.map((pg) => {
+                        const active = pg.id === activeProviderId && !modelQuery.trim();
+                        return (
+                          <button
+                            key={pg.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedProviderTab(pg.id);
+                              setModelQuery('');
+                            }}
+                            className={`ui-press rounded-lg px-2.5 py-1 text-xs font-medium ${
+                              active
+                                ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)]'
+                                : 'bg-[var(--bg-surface)] text-[var(--ink-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--ink-primary)]'
+                            }`}
+                          >
+                            {pg.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Search input when there are many models */}
+                  {availableModels.length > 8 && (
+                    <div className="relative mt-2">
+                      <Input
+                        icon={<Search className="size-4" />}
+                        type="search"
+                        aria-label={t.modelSearchPlaceholder}
+                        value={modelQuery}
+                        onChange={event => setModelQuery(event.target.value)}
+                        placeholder={t.modelSearchPlaceholder}
+                      />
+                    </div>
+                  )}
+
+                  {/* Tier 3: Model List */}
+                  <div className="mt-2 max-h-56 space-y-0.5 overflow-y-auto pr-0.5">
+                    {visibleModels.map((m) => {
+                      const selected = m.id === effectiveModelId;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => {
+                            onChangeModel(m.id);
+                            setOpenMenu(null);
+                          }}
+                          className={`ui-press flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs ${
+                            selected
+                              ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)]'
+                              : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)]'
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate font-medium">
+                              {m.displayName || m.name}
+                            </div>
+                            {modelQuery.trim() && (
+                              <div className="truncate text-xs text-[var(--ink-muted)]">
+                                {m.providerName}
+                              </div>
+                            )}
+                          </div>
+                          {selected && <Check className="h-3.5 w-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </>
               )}
-              <span className="min-w-0 truncate text-xs font-medium text-[var(--ink-primary)]">
-                {modelDisplayLabel}
-              </span>
-              <ChevronDown
-                className={`h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)] transition-transform duration-200 ${
-                  openMenu === 'model' ? 'rotate-180' : ''
-                }`}
-              />
-            </button>
+            </Popover>
 
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={() => {
-                if (availableEfforts.length > 0) {
-                  setOpenMenu((prev) => (prev === 'thinking' ? null : 'thinking'));
-                } else {
-                  onToggleThinking();
+            {availableEfforts.length === 0 ? (
+              <Button
+                size="sm" variant="ghost" icon={<Brain />} disabled={isBusy}
+                onClick={onToggleThinking} aria-pressed={activeThinkingEnabled}
+                aria-label={t.thinkingModeTitle}
+                title={activeThinkingEnabled ? t.thinkingToggleTooltipOn : t.thinkingToggleTooltipOff}
+                className="aria-pressed:bg-[var(--accent-soft)] aria-pressed:text-[var(--accent-ink)]"
+              >
+                <span className="hidden @min-[560px]:inline">
+                  {activeThinkingEnabled ? t.thinkingToggleLabel : t.thinkingOffShort}
+                </span>
+              </Button>
+            ) : (
+              <Popover
+                aria-label={t.thinkingModeTitle}
+                open={openMenu === 'thinking'}
+                onOpenChange={open => setOpenMenu(open ? 'thinking' : null)}
+                side="top" align="center"
+                className="w-[310px] max-w-[calc(100vw-2rem)]"
+                trigger={
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    aria-pressed={activeThinkingEnabled}
+                    aria-label={t.thinkingModeTitle}
+                    title={
+                      activeThinkingEnabled
+                        ? t.thinkingToggleTooltipOn
+                        : t.thinkingToggleTooltipOff
+                    }
+                    className={`ui-press inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-xs font-medium disabled:opacity-50 ${
+                      activeThinkingEnabled
+                        ? openMenu === 'thinking'
+                          ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)]'
+                          : 'bg-[var(--bg-canvas)]/70 text-[var(--ink-primary)] hover:bg-[var(--bg-surface-hover)]'
+                        : 'text-[var(--ink-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--ink-primary)]'
+                    }`}
+                  >
+                    <Brain className="h-3.5 w-3.5 shrink-0" />
+                    <span className="hidden @min-[560px]:inline">
+                      {!activeThinkingEnabled
+                        ? t.thinkingOffShort
+                        : effectiveEffortObj
+                          ? effectiveEffortObj.name
+                          : t.thinkingToggleLabel}
+                    </span>
+                    {availableEfforts.length > 0 && (
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)] transition-transform duration-200 ${
+                          openMenu === 'thinking' ? 'rotate-180' : ''
+                        }`}
+                      />
+                    )}
+                  </button>
                 }
-              }}
-              aria-pressed={activeThinkingEnabled}
-              aria-expanded={availableEfforts.length > 0 ? openMenu === 'thinking' : undefined}
-              aria-label={t.thinkingModeTitle}
-              title={
-                activeThinkingEnabled
-                  ? t.thinkingToggleTooltipOn
-                  : t.thinkingToggleTooltipOff
-              }
-              className={`ui-press inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-xs font-medium disabled:opacity-50 ${
-                activeThinkingEnabled
-                  ? openMenu === 'thinking'
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)]'
-                    : 'bg-[var(--bg-canvas)]/70 text-[var(--ink-primary)] hover:bg-[var(--bg-surface-hover)]'
-                  : 'text-[var(--ink-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--ink-primary)]'
-              }`}
-            >
-              <Brain className="h-3.5 w-3.5 shrink-0" />
-              <span className="hidden sm:inline">
-                {!activeThinkingEnabled
-                  ? t.thinkingOffShort
-                  : effectiveEffortObj
-                    ? effectiveEffortObj.name
-                    : t.thinkingToggleLabel}
-              </span>
-              {availableEfforts.length > 0 && (
-                <ChevronDown
-                  className={`h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)] transition-transform duration-200 ${
-                    openMenu === 'thinking' ? 'rotate-180' : ''
-                  }`}
-                />
-              )}
-            </button>
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-primary)]">
+                      <Brain className="h-3.5 w-3.5 text-[var(--accent-ink)]" />
+                      <span>{t.thinkingModeTitle}</span>
+                    </div>
+                    <div className="mt-0.5 text-xs leading-relaxed text-[var(--ink-muted)]">
+                      {fastOpenCode && !hasNoneEffort
+                        ? (zh ? '关闭后使用低推理档位并隐藏思考记录，此模型不支持完全关闭推理。' : 'Off uses low effort and hides the trace. This model cannot disable reasoning.')
+                        : t.thinkingModeDesc}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={activeThinkingEnabled}
+                    disabled={isBusy}
+                    onClick={onToggleThinking}
+                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-200 ${
+                      activeThinkingEnabled ? 'bg-[var(--accent)]' : 'bg-[var(--bg-surface-active)]'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform duration-200 ${
+                        activeThinkingEnabled ? 'translate-x-4.5' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {availableEfforts.length > 0 && (
+                  <div
+                    className={`mt-3 border-t border-[var(--hairline)] pt-3 transition-opacity ${
+                      activeThinkingEnabled ? 'opacity-100' : 'opacity-50'
+                    }`}
+                  >
+                    <div className="mb-2 text-xs font-medium text-[var(--ink-secondary)]">
+                      {t.effortSectionTitle}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {availableEfforts.map((eff) => {
+                        const selected = eff.id === effectiveEffortId;
+                        return (
+                          <button
+                            key={eff.id}
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => {
+                              onChangeReasoningEffort(eff.id);
+                              setOpenMenu(null);
+                            }}
+                            className={`ui-press rounded-lg px-2.5 py-1 text-xs font-medium ${
+                              selected
+                                ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)]'
+                                : 'bg-[var(--bg-surface)] text-[var(--ink-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--ink-primary)]'
+                            }`}
+                          >
+                            {eff.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </Popover>
+            )}
           </div>
 
           {/* Right: Quick Visualize + Terminal Sync + (Mobile Mic Toggle + Send/Stop in text mode) */}
@@ -1193,36 +1185,20 @@ export function ComposerBar({
               )}
             </button>
 
-            {!isVoiceMode &&
-              (isBusy ? (
-                <button
-                  type="button"
-                  onClick={onCancelTurn}
-                  title={t.stop}
-                  aria-label={t.stop}
-                  className={`ui-press flex items-center justify-center rounded-full bg-[var(--status-err-bg)] text-[var(--status-err-ink)] hover:brightness-110 ${
-                    isMobileKeyboardOpen ? 'h-8 w-8' : 'h-9 w-9 sm:h-8 sm:w-8'
-                  }`}
-                >
-                  <Square className="h-3 w-3 fill-current" />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  disabled={!draftInput.trim()}
-                  onClick={() => {
-                    setOpenMenu(null);
-                    onSendMessage(draftInput);
-                  }}
-                  title={t.send}
-                  aria-label={t.send}
-                  className={`ui-press flex items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-on-solid)] hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-35 ${
-                    isMobileKeyboardOpen ? 'h-8 w-8' : 'h-9 w-9 sm:h-8 sm:w-8'
-                  }`}
-                >
-                  <ArrowUp className="h-4 w-4 stroke-[2.25]" />
-                </button>
-              ))}
+            {!isVoiceMode && (
+              <Button
+                aria-label={isBusy ? t.stop : t.send}
+                title={isBusy ? t.stop : t.send}
+                icon={isBusy ? <Square className="fill-current" /> : <ArrowUp />}
+                className="rounded-full"
+                disabled={!isBusy && !draftInput.trim()}
+                onClick={() => {
+                  setOpenMenu(null);
+                  if (isBusy) onCancelTurn();
+                  else onSendMessage(draftInput);
+                }}
+              />
+            )}
           </div>
         </div>
       </ChatComposer>

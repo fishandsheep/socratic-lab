@@ -1,5 +1,5 @@
 import { Dialog } from './knowns/Dialog.js';
-import { Button } from './knowns/Button.js';
+import { Button } from './knowns/ui/button.js';
 import { AlertTriangle, DatabaseBackup, X } from 'lucide-react';
 import type {
   LabRepairResponse,
