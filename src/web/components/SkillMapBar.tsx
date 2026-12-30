@@ -17,11 +17,12 @@ export function SkillMapBar({ locale, skillMap, disabled, onRefresh }: SkillMapB
   const focusSkill = skillMap.skills.find((s) => s.isFocus);
 
   return (
-    <div className="border-b border-[var(--hairline)] bg-[var(--bg-pane)]/85 px-5 py-2">
+    <div className="@container border-b border-[var(--hairline)] bg-[var(--bg-pane)] px-4 py-2.5">
       <div className="mx-auto max-w-[740px]">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <button
             type="button"
+            aria-expanded={expanded}
             onClick={() => setExpanded((v) => !v)}
             className="flex min-w-0 flex-1 items-center gap-2 text-left"
           >
@@ -35,16 +36,16 @@ export function SkillMapBar({ locale, skillMap, disabled, onRefresh }: SkillMapB
               {t.skillMapTitle}: {skillMap.topic}
             </span>
             {focusSkill && (
-              <span className="hidden items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-xs font-medium text-[var(--accent-ink)] sm:inline-flex">
+              <span className="hidden items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-xs font-medium text-[var(--accent-ink)] @min-[520px]:inline-flex">
                 <Target className="h-3 w-3" />
-                {focusSkill.name}
+                <span className="max-w-36 truncate">{focusSkill.name}</span>
               </span>
             )}
           </button>
 
           <div className="flex items-center gap-2.5">
             <div className="flex items-center gap-2">
-              <div className="h-1.5 w-24 overflow-hidden rounded-full bg-[var(--bg-surface-active)]">
+              <div className="h-1.5 w-14 @min-[440px]:w-24 overflow-hidden rounded-full bg-[var(--bg-surface-active)]">
                 <div
                   className="h-full rounded-full bg-[var(--accent)] transition-all duration-300"
                   style={{ width: `${Math.min(100, Math.max(0, skillMap.overallPercent))}%` }}
@@ -69,7 +70,7 @@ export function SkillMapBar({ locale, skillMap, disabled, onRefresh }: SkillMapB
         </div>
 
         {expanded && (
-          <div className="mt-2.5 grid grid-cols-1 gap-2 border-t border-[var(--hairline)] pt-2.5 sm:grid-cols-2">
+          <div className="mt-2.5 grid max-h-[28dvh] grid-cols-1 overflow-y-auto overscroll-contain gap-2 border-t border-[var(--hairline)] pt-2.5 @min-[440px]:grid-cols-2">
             {skillMap.skills.map((skill, idx) => (
               <div
                 key={`${skill.name}-${idx}`}

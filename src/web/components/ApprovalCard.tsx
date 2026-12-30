@@ -1,3 +1,4 @@
+import { Button } from './knowns/Button.js';
 import { useState } from 'react';
 import { ShieldAlert, Terminal, Check, X } from 'lucide-react';
 import type { ApprovalRequest, Locale } from '../../shared/types.js';
@@ -23,7 +24,7 @@ export function ApprovalCard({ locale, approval, onDecision }: ApprovalCardProps
   }
 
   return (
-    <div className="my-3 rounded-2xl bg-[var(--status-warn-bg)] p-4">
+    <div className="my-3 rounded-2xl border border-[var(--accent-ring)] bg-[var(--status-warn-bg)] p-4">
       <div className="mb-2 flex items-start justify-between gap-3">
         <div className="flex items-center gap-2 text-[var(--status-warn-ink)]">
           <ShieldAlert className="h-4 w-4 shrink-0" />
@@ -61,22 +62,16 @@ export function ApprovalCard({ locale, approval, onDecision }: ApprovalCardProps
           const isDeny = opt.kind === 'deny';
           const isAlways = opt.kind === 'allow_always';
           return (
-            <button
+            <Button
               key={opt.id}
-              type="button"
               disabled={submitting !== null}
+              loading={submitting === opt.id}
               onClick={() => void handleChoose(opt.id)}
-              className={`ui-press inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium disabled:opacity-50 ${
-                isDeny
-                  ? 'bg-[var(--status-err-bg)] text-[var(--status-err-ink)] hover:brightness-110'
-                  : isAlways
-                    ? 'bg-[var(--status-ok-bg)] text-[var(--status-ok-ink)] hover:brightness-110'
-                    : 'bg-[var(--accent)] font-semibold text-[var(--accent-on-solid)] hover:bg-[var(--accent-hover)]'
-              }`}
+              variant={isDeny ? 'destructive' : isAlways ? 'secondary' : 'primary'}
             >
               {isDeny ? <X className="h-3.5 w-3.5" /> : <Check className="h-3.5 w-3.5" />}
               {submitting === opt.id ? t.sendingDecision : opt.label}
-            </button>
+            </Button>
           );
         })}
       </div>

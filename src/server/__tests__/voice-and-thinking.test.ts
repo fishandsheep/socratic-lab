@@ -354,6 +354,19 @@ describe('Mobile voice-first composer & tutor thinking UI', () => {
     );
     assert.ok(desktopHtml.includes('data-input-mode="text"'));
     assert.ok(desktopHtml.includes('<textarea'));
+    assert.match(desktopHtml, /aria-label="发送"/);
+
+    const busyHtml = renderToStaticMarkup(
+      React.createElement(ComposerBar, {
+        ...baseProps,
+        isTouchMobile: false,
+        isBusy: true,
+        draftInput: '下一条问题',
+      }),
+    );
+    assert.match(busyHtml, /<textarea[^>]*>下一条问题<\/textarea>/);
+    assert.match(busyHtml, /aria-label="停止"/);
+    assert.doesNotMatch(busyHtml, /aria-label="发送"/);
   });
 
   it('hides thinking trace and brain indicator while tutor is thinking, and keeps settled trace collapsed without brain icon', () => {

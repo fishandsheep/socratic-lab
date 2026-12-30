@@ -16,6 +16,7 @@ import {
   Check,
   ChevronDown,
   Cpu,
+  Ellipsis,
   Eraser,
   FolderX,
   HardDrive,
@@ -841,10 +842,20 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
               }: ${dir} ───\x1b[0m`,
             );
           }
+          // Move boot diagnostics into scrollback without clearing the reader's history.
+          if (!hadPrev && !announce) {
+            const primary = panesRef.current.get(PRIMARY_PANE_ID);
+            if (primary) {
+              writeToPaneTerm(primary, '\r\n'.repeat(primary.term.rows) + '\x1b[H');
+              writeLineToPrimary(localeRef.current === 'zh'
+                ? '\x1b[90mLinux 就绪 · 向上滚动查看启动日志\x1b[0m'
+                : '\x1b[90mLinux ready · Scroll up for boot logs\x1b[0m');
+            }
+          }
           vm.write(`cd "$HOME/labs/${slug}"\n`);
         }
       },
-      [publishEnv, writeLineToPrimary],
+      [publishEnv, writeLineToPrimary, writeToPaneTerm],
     );
 
     const probeInstalledTools = useCallback(
@@ -1624,16 +1635,16 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
             : 'bg-zinc-500';
 
     return (
-      <section className="flex h-full w-full flex-col bg-[var(--bg-terminal)]">
+      <section className="@container flex h-full w-full flex-col bg-[var(--bg-terminal)]">
         {/* Aligned h-12 Single-Row Lab Header */}
         <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--hairline)] bg-[var(--bg-pane)] px-3.5">
           <div className="flex min-w-0 items-center gap-2">
-            <TerminalSquare className="h-4 w-4 shrink-0 text-[var(--status-ok-ink)]" />
+            <TerminalSquare className="size-6 shrink-0 rounded-md bg-[var(--status-ok-bg)] p-1 text-[var(--status-ok-ink)]" />
             <span className="shrink-0 whitespace-nowrap text-[13.5px] font-semibold tracking-tight text-[var(--ink-primary)]">
               {t.labTitle}
             </span>
             <span
-              className="inline-flex shrink-0 items-center gap-1.5 text-xs text-[var(--ink-secondary)] 2xl:rounded-full 2xl:bg-[var(--bg-surface)] 2xl:px-2 2xl:py-0.5"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--bg-surface)] px-1.5 py-1 text-xs text-[var(--ink-secondary)]"
               title={statusNote}
             >
               {isProvisioning ? (
@@ -1641,7 +1652,7 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
               ) : (
                 <span className={`h-2 w-2 rounded-full ${statusDotColor}`} />
               )}
-              <span className="hidden 2xl:inline">
+              <span className="hidden @min-[550px]:inline">
                 {isProvisioning || bootState === 'provisioning'
                   ? t.labProvisioning
                   : bootState === 'ready'
@@ -1723,52 +1734,58 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
               <SquareSplitVertical className="h-3.5 w-3.5" />
             </button>
 
-            <button
-              type="button"
-              onClick={() => void bootKernel(distro)}
-              className="ui-press inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)]"
-              title={bootState === 'ready' ? t.reboot : t.boot}
-              aria-label={bootState === 'ready' ? t.reboot : t.boot}
+            <details
+              className="relative"
+              onBlur={event => {
+                if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+              }}
+              onKeyDown={event => {
+                if (event.key !== 'Escape') return;
+                event.currentTarget.open = false;
+                event.currentTarget.querySelector('summary')?.focus();
+              }}
             >
-              {bootState === 'ready' ? (
-                <RotateCcw className="h-3.5 w-3.5" />
-              ) : (
-                <Play className="h-3.5 w-3.5 text-[var(--status-ok-ink)]" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              disabled={bootState !== 'ready'}
-              onClick={handleFreshSandbox}
-              className="ui-press inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)] disabled:opacity-40"
-              title={t.freshSandboxTitle}
-              aria-label={t.freshSandboxTitle}
-            >
-              <FolderX className="h-3.5 w-3.5" />
-            </button>
-
-            {distro === 'alpine' && (
-              <button
-                type="button"
-                onClick={() => void handleResetDisk()}
-                className="ui-press inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)]"
-                title={t.resetDiskTitle}
-                aria-label={t.resetDiskTitle}
+              <summary
+                aria-label={locale === 'zh' ? '终端操作' : 'Terminal actions'}
+                className="flex size-8 cursor-pointer list-none items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-surface)]"
               >
-                <HardDrive className="h-3.5 w-3.5" />
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={handleClear}
-              className="ui-press inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)]"
-              title={t.clear}
-              aria-label={t.clear}
-            >
-              <Eraser className="h-3.5 w-3.5" />
-            </button>
+                <Ellipsis className="size-4" />
+              </summary>
+              <div
+                className="ui-popover-down absolute top-full -right-10 z-30 mt-2 flex w-48 flex-col rounded-xl bg-[var(--bg-elevated)] p-1.5 text-xs shadow-xl ring-1 ring-[var(--hairline-strong)]"
+                onClick={event => {
+                  if ((event.target as Element).closest('button')) event.currentTarget.closest('details')!.open = false;
+                }}
+              >
+                <button type="button" className="lab-action" onClick={handleClear}>
+                  <Eraser /> {t.clear}
+                </button>
+                <button type="button" className="lab-action" onClick={() => void bootKernel(distro)}>
+                  {bootState === 'ready' ? <RotateCcw /> : <Play />}
+                  {bootState === 'ready' ? t.reboot : t.boot}
+                </button>
+                <hr className="my-1 border-[var(--hairline)]" />
+                <button
+                  type="button"
+                  className="lab-action"
+                  disabled={bootState !== 'ready'}
+                  onClick={handleFreshSandbox}
+                  title={t.freshSandboxTitle}
+                >
+                  <FolderX /> {locale === 'zh' ? '清空会话目录' : 'Reset workspace'}
+                </button>
+                {distro === 'alpine' && (
+                  <button
+                    type="button"
+                    className="lab-action text-[var(--status-err-ink)]"
+                    onClick={() => void handleResetDisk()}
+                    title={t.resetDiskTitle}
+                  >
+                    <HardDrive /> {t.resetDisk}
+                  </button>
+                )}
+              </div>
+            </details>
 
             <div className="mx-1 h-4 w-px bg-[var(--hairline)]" />
 
@@ -1777,9 +1794,10 @@ export const TerminalLab = forwardRef<TerminalLabHandle, TerminalLabProps>(
               onClick={() => onShareOutput(getRecentOutput())}
               className="ui-press inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-surface-hover)]"
               title={t.sendToTutorTitle}
+              aria-label={t.sendToTutor}
             >
               <SendToBack className="h-3.5 w-3.5 text-[var(--accent-ink)]" />
-              <span>{t.sendToTutor}</span>
+              <span className="hidden @min-[410px]:inline">{t.sendToTutor}</span>
             </button>
           </div>
         </div>

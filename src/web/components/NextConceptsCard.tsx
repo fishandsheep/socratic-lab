@@ -21,7 +21,7 @@ export function NextConceptsCard({
   if (!spec) return null;
 
   return (
-    <div className="my-3.5 rounded-2xl border border-[var(--hairline-strong)] bg-[var(--bg-surface)]/85 p-3.5">
+    <div className="my-3.5 @container rounded-2xl border border-[var(--hairline)] bg-[var(--bg-pane)] p-4 shadow-sm">
       <div className="mb-2.5">
         <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-primary)]">
           <Compass className="h-3.5 w-3.5 shrink-0 text-[var(--accent-ink)]" />
@@ -32,7 +32,7 @@ export function NextConceptsCard({
         </p>
       </div>
 
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-2 @min-[380px]:grid-cols-2">
         {spec.concepts.map((concept, idx) => (
           <button
             key={`${concept.title}-${idx}`}

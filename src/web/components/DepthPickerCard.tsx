@@ -35,7 +35,7 @@ export function DepthPickerCard({
   const canClick = Boolean(interactive && onSelectDepth && !disabled);
 
   return (
-    <div className="my-3.5 rounded-2xl border border-[var(--hairline-strong)] bg-[var(--bg-surface)]/85 p-3.5">
+    <div className="my-3.5 @container rounded-2xl border border-[var(--hairline)] bg-[var(--bg-pane)] p-4 shadow-sm">
       <div className="mb-2.5 flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-primary)]">
@@ -55,7 +55,7 @@ export function DepthPickerCard({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-2 @min-[510px]:grid-cols-3">
         {spec.options.map((opt) => {
           const Icon = DEPTH_ICONS[opt.id];
           const isDefault = opt.id === spec.defaultDepth;

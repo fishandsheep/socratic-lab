@@ -1,9 +1,12 @@
+import { TopicIcon } from './TopicIcon.js';
 import { useSpeech } from '../utils/useSpeech.js';
 import type { TutorSelection } from '../../shared/types.js';
 import { tutors } from '../../shared/tutors/registry.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
+  ArrowUpRight,
+  Orbit,
   Volume2,
   Square,
   Check,
@@ -447,6 +450,7 @@ export function TutorPane(props: TutorPaneProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const isAtBottomRef = useRef(true);
+  const [allTopics, setAllTopics] = useState(false);
   const [showJumpLatest, setShowJumpLatest] = useState(false);
   const [dismissedNotInstalledAgent, setDismissedNotInstalledAgent] = useState<string | null>(null);
 
@@ -462,14 +466,25 @@ export function TutorPane(props: TutorPaneProps) {
     }
   }, [messages.length, streaming]);
 
+  const welcome = messages.length === 0 && !streaming;
+  useEffect(() => {
+    isAtBottomRef.current = true;
+    setShowJumpLatest(false);
+    if (welcome) {
+      setAllTopics(false);
+      scrollContainerRef.current?.scrollTo(0, 0);
+    }
+  }, [welcome, session?.id]);
+
   const handleScroll = useCallback(() => {
+    if (welcome) return;
     const el = scrollContainerRef.current;
     if (!el) return;
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     const atBottom = distanceFromBottom <= 56;
     isAtBottomRef.current = atBottom;
     setShowJumpLatest(!atBottom);
-  }, []);
+  }, [welcome]);
 
   const jumpToLatest = useCallback(() => {
     isAtBottomRef.current = true;
@@ -480,11 +495,13 @@ export function TutorPane(props: TutorPaneProps) {
   }, [reducedMotion]);
 
   useEffect(() => {
-    if (!isAtBottomRef.current) return;
+    if (welcome || !isAtBottomRef.current) return;
     const el = scrollContainerRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
   }, [
+    welcome,
+    session?.id,
     messages.length,
     streaming?.content,
     streaming?.thinking,
@@ -736,16 +753,16 @@ export function TutorPane(props: TutorPaneProps) {
       <div
         ref={scrollContainerRef}
         onScroll={handleScroll}
-        className="relative min-h-0 flex-1 overflow-y-auto px-3.5 py-4 sm:px-5 sm:py-6"
+        className="@container relative min-h-0 flex-1 overflow-y-auto px-3.5 py-4 sm:px-5 sm:py-6"
       >
         <div className="mx-auto max-w-[740px] space-y-6">
-          {messages.length === 0 && !streaming && (
+          {welcome && (
             <div className="pt-1 pb-2">
-              <div className="mb-5">
-                <h1 className="text-[22px] font-semibold tracking-tight leading-[1.3] text-[var(--ink-primary)]">
+              <div className="welcome mb-5">
+                <h1 className="text-[clamp(22px,4.6cqw,32px)] font-semibold tracking-tight leading-[1.3] text-[var(--ink-primary)]">
                   {t.welcomeTitle}
                 </h1>
-                <p className="mt-1.5 max-w-2xl text-[13.5px] leading-relaxed text-[var(--ink-secondary)]">
+                <p className="mt-2 max-w-2xl text-[13.5px] leading-relaxed text-[var(--ink-secondary)]">
                   {t.welcomeSubtitle}
                 </p>
               </div>
@@ -753,17 +770,18 @@ export function TutorPane(props: TutorPaneProps) {
               <div className="mb-3 flex flex-wrap items-center gap-2">
                 <input
                   type="text"
+                  aria-label={t.topicsDomainPlaceholder}
                   value={topicFocusDomain}
                   disabled={refreshingTopics}
                   onChange={(e) => onTopicFocusDomainChange(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !refreshingTopics) {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing && !refreshingTopics && !isBusy) {
                       e.preventDefault();
                       onRefreshTopics();
                     }
                   }}
                   placeholder={t.topicsDomainPlaceholder}
-                  className="min-w-[180px] flex-1 rounded-xl bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--ink-primary)] outline-none ring-1 ring-[var(--hairline)] transition focus:ring-[var(--accent-ring)] disabled:opacity-50"
+                  className="min-w-[150px] flex-1 rounded-[10px] bg-[var(--bg-pane)] px-3 py-2 text-xs text-[var(--ink-primary)] outline-none ring-1 ring-[var(--hairline)] transition focus:ring-[var(--accent-ring)] disabled:opacity-50"
                 />
                 <div className="flex items-center gap-1.5">
                   {aiTopics && aiTopics.length > 0 && (
@@ -785,7 +803,7 @@ export function TutorPane(props: TutorPaneProps) {
                     type="button"
                     disabled={refreshingTopics || isBusy}
                     onClick={onRefreshTopics}
-                    className="ui-press inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-ink)] hover:bg-[var(--accent-soft-hover)] disabled:opacity-55"
+                    className="ui-press inline-flex items-center gap-1.5 rounded-[10px] bg-[var(--accent-soft)] px-3 py-2 text-xs font-semibold text-[var(--accent-ink)] hover:bg-[var(--accent-soft-hover)] disabled:opacity-55"
                   >
                     <RefreshCw
                       className={`h-3.5 w-3.5 ${
@@ -798,11 +816,11 @@ export function TutorPane(props: TutorPaneProps) {
               </div>
 
               <div
-                className={`grid grid-cols-1 gap-3 transition-opacity duration-200 sm:grid-cols-2 ${
+                className={`grid grid-cols-1 gap-2.5 transition-opacity duration-200 @min-[480px]:grid-cols-2 ${
                   refreshingTopics ? 'pointer-events-none opacity-55' : 'opacity-100'
                 }`}
               >
-                {displayedTopics.map((topic, idx) => (
+                {displayedTopics.slice(0, allTopics ? undefined : 4).map((topic, idx) => (
                   <button
                     key={topic.id}
                     type="button"
@@ -815,29 +833,37 @@ export function TutorPane(props: TutorPaneProps) {
                         ? ({ ['--stagger-i' as string]: idx } as React.CSSProperties)
                         : undefined
                     }
-                    className={`ui-press group flex flex-col justify-between rounded-xl bg-[var(--bg-surface)] px-4 py-3.5 text-left hover:bg-[var(--bg-surface-hover)] ${
+                    className={`topic-card ui-press group min-w-0 rounded-2xl px-4 py-3 text-left ${
                       shouldAnimateWelcome ? 'ui-stagger-in' : ''
                     }`}
                   >
                     <div>
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="tabular-nums-mono font-medium text-[var(--accent-ink)]">
-                          {String(idx + 1).padStart(2, '0')}
-                        </span>
-                        <span className="text-[var(--ink-muted)]">
-                          {topic.tag}
-                        </span>
+                      <div className="flex items-center gap-2 text-xs font-medium text-[var(--ink-secondary)]">
+                        <TopicIcon id={topic.id} />
+                        <span className="truncate">{topic.tag}</span>
+                        <ArrowUpRight className="ml-auto size-4 shrink-0 text-[var(--ink-muted)] opacity-60 group-hover:text-[var(--accent-ink)] group-hover:opacity-100" />
                       </div>
-                      <div className="mt-1.5 text-[14px] font-semibold leading-snug text-[var(--ink-primary)]">
+                      <div className="mt-2 text-[15px] font-semibold leading-snug text-[var(--ink-primary)]">
                         {topic.title}
                       </div>
-                      <div className="mt-1 line-clamp-2 text-xs leading-relaxed text-[var(--ink-secondary)]">
+                      <div className="mt-1 line-clamp-2 text-[12.5px] leading-relaxed text-[var(--ink-muted)]">
                         {topic.description}
                       </div>
                     </div>
                   </button>
                 ))}
               </div>
+              {displayedTopics.length > 4 && (
+                <button
+                  type="button"
+                  aria-expanded={allTopics}
+                  onClick={() => setAllTopics(value => !value)}
+                  className="ui-press mx-auto mt-3 flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)]"
+                >
+                  {allTopics ? (zh ? '收起' : 'Show fewer') : (zh ? '查看全部主题' : 'View all topics')}
+                  <ChevronDown className={`size-3.5 ${allTopics ? 'rotate-180' : ''}`} />
+                </button>
+              )}
             </div>
           )}
 
@@ -879,14 +905,14 @@ export function TutorPane(props: TutorPaneProps) {
                         <button type="button" className="ui-press rounded-xl px-3 py-2 text-[var(--ink-secondary)] hover:bg-[var(--bg-surface-hover)]"
                           disabled={savingEdit} onClick={() => setEdit(null)}>{zh ? '取消' : 'Cancel'}</button>
                         <button type="submit" disabled={!edit.text.trim() || savingEdit || !!streaming || isBusy}
-                          className="ui-press rounded-xl bg-[var(--accent)] px-3 py-2 font-medium text-black disabled:opacity-40">
+                          className="ui-press rounded-xl bg-[var(--accent)] px-3 py-2 font-medium text-[var(--accent-on-solid)] disabled:opacity-40">
                           {zh ? '重新发送' : 'Resend'}
                         </button>
                       </div>
                     </form>
                   ) : (
                     <>
-                      <div className="rounded-2xl rounded-br-md bg-[var(--bg-surface)] px-4 py-2.5 text-[14.5px] leading-relaxed whitespace-pre-wrap break-words text-[var(--ink-primary)]">
+                      <div className="rounded-2xl rounded-br-md bg-[var(--accent-soft)] px-4 py-2.5 text-[14.5px] leading-relaxed whitespace-pre-wrap break-words text-[var(--ink-primary)]">
                         {msg.content}
                       </div>
                       <SettledMessageActions locale={locale} content={msg.content}
@@ -898,6 +924,7 @@ export function TutorPane(props: TutorPaneProps) {
               ) : (
                 <article className="w-full min-w-0 max-w-full">
                   <div className="mb-2 flex items-center gap-2 text-xs text-[var(--ink-muted)]">
+                    <Orbit className="size-4 shrink-0 text-[var(--accent-ink)]" />
                     <span className="font-semibold text-[var(--ink-secondary)]">
                       {tutors[msg.tutorId ?? 'socrates'][locale]}
                       {session?.tutorSelectionReason && msg.id === messages.find(m => m.role === 'assistant')?.id && (

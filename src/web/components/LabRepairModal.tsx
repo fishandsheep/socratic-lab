@@ -1,4 +1,5 @@
-import { useEffect } from 'react';
+import { Dialog } from './knowns/Dialog.js';
+import { Button } from './knowns/Button.js';
 import { AlertTriangle, DatabaseBackup, X } from 'lucide-react';
 import type {
   LabRepairResponse,
@@ -24,14 +25,6 @@ export function LabRepairModal({
 }: LabRepairModalProps) {
   const t = MESSAGES[locale];
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
-
   const rawDetails = [
     failed.plan.packages.length > 0
       ? `packages: ${failed.plan.packages.join(', ')}`
@@ -46,16 +39,9 @@ export function LabRepairModal({
     .join('\n\n');
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="lab-repair-modal-title"
-      className="ui-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
-      onClick={onClose}
-    >
+    <Dialog titleId="lab-repair-modal-title" onDismiss={onClose}>
       <div
-        className="ui-modal-card w-full max-w-lg rounded-2xl bg-[var(--bg-elevated)] p-5 shadow-2xl ring-1 ring-[var(--hairline-strong)]"
-        onClick={(e) => e.stopPropagation()}
+        className="ui-modal-card w-full max-w-lg rounded-2xl bg-[var(--bg-elevated)] p-5"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-start gap-3">
@@ -123,17 +109,17 @@ export function LabRepairModal({
         </div>
 
         <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
-          <button
+          <Button
             type="button"
             onClick={() => {
               onResetDisk();
               onClose();
             }}
-            className="ui-press inline-flex items-center gap-1.5 rounded-lg bg-[var(--bg-surface)] px-3.5 py-2 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-surface-hover)]"
+            variant="destructive"
           >
             <DatabaseBackup className="h-3.5 w-3.5 text-[var(--status-warn-ink)]" />
             {t.labRepairResetDiskBtn}
-          </button>
+          </Button>
           <button
             type="button"
             onClick={onClose}
@@ -143,6 +129,6 @@ export function LabRepairModal({
           </button>
         </div>
       </div>
-    </div>
+    </Dialog>
   );
 }

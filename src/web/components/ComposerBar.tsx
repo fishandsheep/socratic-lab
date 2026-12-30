@@ -1,3 +1,4 @@
+import { ChatComposer, ComposerInput } from './knowns/ChatComposer.js';
 import type { TutorSelection } from '../../shared/types.js';
 import { tutors } from '../../shared/tutors/registry.js';
 import {
@@ -330,18 +331,6 @@ export function ComposerBar({
     setSelectedProviderTab(selectedModel?.providerId ?? null);
     setModelQuery('');
   }, [activeAgentId, selectedModel?.providerId]);
-
-  // Auto-grow textarea smoothly (compact bounds when mobile keyboard is open)
-  useEffect(() => {
-    if (isVoiceMode) return;
-    const el = textareaRef.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    const minH = isMobileKeyboardOpen ? 36 : 44;
-    const maxH = isMobileKeyboardOpen ? 108 : 168;
-    const next = Math.min(maxH, Math.max(minH, el.scrollHeight));
-    el.style.height = `${next}px`;
-  }, [draftInput, isMobileKeyboardOpen, isVoiceMode]);
 
   // Close popovers on outside click or Escape
   useEffect(() => {
@@ -809,13 +798,11 @@ export function ComposerBar({
         </div>
       )}
 
-      {/* Main Unified Composer Surface (Neutral Graphite/Paper + Cobalt Focus Ring) */}
-      <div
+      <ChatComposer
+        busy={isBusy}
+        compact={isMobileKeyboardOpen}
         data-agent-theme={activeAgentId}
         data-input-mode={isVoiceMode ? 'voice' : 'text'}
-        className={`flex flex-col bg-[var(--bg-surface)] ring-1 ring-transparent transition-[box-shadow,background-color] duration-200 focus-within:ring-[var(--accent-ring)] ${
-          isMobileKeyboardOpen ? 'rounded-xl' : 'rounded-2xl'
-        }`}
       >
         {isVoiceMode ? (
           <div className="px-3 pt-2.5 pb-2">
@@ -1026,9 +1013,10 @@ export function ComposerBar({
             )}
           </div>
         ) : (
-          <textarea
+          <ComposerInput
             ref={textareaRef}
-            rows={1}
+            aria-label={locale === 'zh' ? '给导师发消息' : 'Message your tutor'}
+            compact={isMobileKeyboardOpen}
             enterKeyHint={isTouchMobile ? 'enter' : 'send'}
             value={draftInput}
             onChange={(e) => onDraftInputChange(e.target.value)}
@@ -1040,9 +1028,6 @@ export function ComposerBar({
                   ? t.composerEmptyPlaceholderMobile
                   : t.composerEmptyPlaceholder
             }
-            className={`w-full resize-none overflow-y-auto bg-transparent text-base leading-relaxed text-[var(--ink-primary)] outline-none lg:text-[14.5px] ${
-              isMobileKeyboardOpen ? 'px-3 pt-2 pb-1' : 'px-4 pt-3.5 pb-2'
-            }`}
           />
         )}
 
@@ -1240,7 +1225,7 @@ export function ComposerBar({
               ))}
           </div>
         </div>
-      </div>
+      </ChatComposer>
     </div>
   );
 }

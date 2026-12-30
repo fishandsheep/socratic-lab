@@ -1237,7 +1237,7 @@ export function App() {
           aria-label="Open learning history"
         >
           <Menu className="h-4 w-4 shrink-0" />
-          <span className="whitespace-nowrap text-[13.5px] font-semibold tracking-tight text-[var(--ink-primary)]">
+          <span className="hidden whitespace-nowrap text-[13.5px] font-semibold tracking-tight text-[var(--ink-primary)] min-[420px]:inline">
             {t.appName}
           </span>
         </button>
@@ -1281,12 +1281,6 @@ export function App() {
             ]}
           />
         </div>
-      </div>
-
-      <div className="flex h-6 shrink-0 items-center justify-center bg-[var(--bg-pane)] text-xs text-[var(--ink-secondary)] select-none lg:hidden">
-        {mobileTab === 'tutor'
-          ? (locale === 'zh' ? '← 左滑打开终端' : '← Swipe left for Lab')
-          : (locale === 'zh' ? '右滑返回导师 →' : 'Swipe right for Tutor →')}
       </div>
 
       {/* Main 3-Pane Body */}

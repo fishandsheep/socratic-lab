@@ -1,8 +1,11 @@
+import { Button } from './knowns/Button.js';
+import { SidebarHeader, SidebarContent, SidebarFooter } from './knowns/Sidebar.js';
 import { tutors } from '../../shared/tutors/registry.js';
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
-  BookOpen,
+  Orbit,
+  History,
   Check,
   LogOut,
   PanelLeftClose,
@@ -125,66 +128,71 @@ export function Sidebar({
 
   return (
     <aside className="flex h-full w-full flex-col border-r border-[var(--hairline)] bg-[var(--bg-pane)]">
-      {/* Aligned h-12 Header */}
-      <div className="flex h-12 shrink-0 items-center justify-between px-3.5">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent-ink)]">
-            <BookOpen className="h-3.5 w-3.5" />
+      <SidebarHeader>
+        <div className="flex h-14 shrink-0 items-center justify-between px-1">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex size-8 shrink-0 items-center justify-center rounded-[10px] bg-[var(--accent)] text-[var(--accent-on-solid)]">
+              <Orbit className="size-5" />
+            </div>
+            <span className="truncate text-base font-semibold tracking-tight text-[var(--ink-primary)]">
+              {t.appName}
+            </span>
           </div>
-          <span className="truncate text-[13.5px] font-semibold tracking-tight text-[var(--ink-primary)]">
-            {t.appName}
-          </span>
+          <div className="flex shrink-0 items-center gap-0.5">
+            {onCollapseDesktop && (
+              <button
+                type="button"
+                onClick={onCollapseDesktop}
+                className="ui-press hidden h-7 w-7 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)] lg:inline-flex"
+                title={t.collapseSidebar}
+                aria-label={t.collapseSidebar}
+              >
+                <PanelLeftClose className="h-4 w-4" />
+              </button>
+            )}
+            {onCloseMobile && (
+              <button
+                type="button"
+                onClick={onCloseMobile}
+                className="ui-press inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)] lg:hidden"
+                aria-label="Close sidebar"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
         </div>
-        <div className="flex shrink-0 items-center gap-0.5">
-          {onCollapseDesktop && (
-            <button
-              type="button"
-              onClick={onCollapseDesktop}
-              className="ui-press hidden h-7 w-7 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)] lg:inline-flex"
-              title={t.collapseSidebar}
-              aria-label={t.collapseSidebar}
-            >
-              <PanelLeftClose className="h-4 w-4" />
-            </button>
-          )}
-          {onCloseMobile && (
-            <button
-              type="button"
-              onClick={onCloseMobile}
-              className="ui-press inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)] lg:hidden"
-              aria-label="Close sidebar"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          )}
-        </div>
-      </div>
 
-      {/* New Session + Search (Clear primary CTA vs quiet search field) */}
-      <div className="space-y-2 px-3 pt-1 pb-3">
-        <button
+        <Button
           type="button"
           onClick={onCreate}
-          className="ui-press flex w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-soft)] px-3 py-2 text-[13px] font-semibold text-[var(--accent-ink)] hover:bg-[var(--accent-soft-hover)]"
+          size="lg" className="w-full"
         >
-          <Plus className="h-4 w-4" />
+          <Plus className="size-4" />
           <span>{t.newSession}</span>
-        </button>
+        </Button>
 
         <div className="relative">
           <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
           <input
             type="text"
+            aria-label={t.searchHistory}
+            onKeyDown={event => {
+              if (event.key === 'Escape') setQuery('');
+            }}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t.searchHistory}
-            className="w-full rounded-xl bg-[var(--bg-canvas)]/70 py-1.5 pr-3 pl-8.5 text-xs text-[var(--ink-primary)] outline-none ring-1 ring-[var(--hairline)] transition focus:bg-[var(--bg-canvas)] focus:ring-[var(--accent-ring)]"
+            className="h-9 w-full rounded-[10px] bg-[var(--bg-canvas)]/70 py-1.5 pr-3 pl-8.5 text-xs text-[var(--ink-primary)] outline-none ring-1 ring-[var(--hairline)] transition focus:bg-[var(--bg-canvas)] focus:ring-[var(--accent-ring)]"
           />
         </div>
-      </div>
-
-      {/* Session List */}
-      <div className="flex-1 overflow-y-auto px-2 pb-3">
+      </SidebarHeader>
+      <SidebarContent>
+        <div className="flex items-center gap-2 px-2 text-xs font-medium text-[var(--ink-muted)]">
+          <History className="size-3.5" />
+          {locale === 'zh' ? '学习记录' : 'History'}
+          <span className="ml-auto tabular-nums">{filtered.length}</span>
+        </div>
         {filtered.length === 0 ? (
           <div className="px-4 py-10 text-center text-xs leading-relaxed text-[var(--ink-muted)]">
             {sessions.length === 0 ? t.noSessionsYet : t.noMatchingSessions}
@@ -234,6 +242,7 @@ export function Sidebar({
                     <>
                       <button
                         type="button"
+                        aria-current={active ? 'page' : undefined}
                         disabled={isDeleting}
                         onClick={() => {
                           setPendingDeleteSession(null);
@@ -241,7 +250,7 @@ export function Sidebar({
                         }}
                         className={`ui-press relative w-full rounded-xl px-3 py-2.5 text-left disabled:opacity-40 ${
                           active
-                            ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)]'
+                            ? 'bg-[var(--accent-soft)] text-[var(--ink-primary)]'
                             : 'bg-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-surface)]/55'
                         }`}
                       >
@@ -320,10 +329,8 @@ export function Sidebar({
             })}
           </ul>
         )}
-      </div>
-
-      {/* Clean Footer */}
-      <div className="flex h-9 shrink-0 items-center justify-between border-t border-[var(--hairline)] px-3.5 text-xs text-[var(--ink-muted)]">
+      </SidebarContent>
+      <SidebarFooter>
         <div className="flex items-center gap-1.5">
           <Shield className="h-3.5 w-3.5 text-[var(--status-ok-ink)]" />
           <span>{t.sqliteStorage}</span>
@@ -339,7 +346,7 @@ export function Sidebar({
             <span>{t.lock}</span>
           </button>
         )}
-      </div>
+      </SidebarFooter>
 
       {/* Delete Confirmation Modal */}
       {pendingDeleteSession && (

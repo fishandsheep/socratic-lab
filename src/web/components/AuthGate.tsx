@@ -1,3 +1,4 @@
+import { Button } from './knowns/Button.js';
 import { useState, type FormEvent } from 'react';
 import { Lock, ShieldCheck, KeyRound, Languages } from 'lucide-react';
 import type { Locale } from '../../shared/types.js';
@@ -33,8 +34,8 @@ export function AuthGate({ note, locale, onToggleLocale, onAuthenticated }: Auth
   }
 
   return (
-    <div className="flex h-full w-full items-center justify-center bg-[var(--bg-canvas)] p-4">
-      <div className="ui-modal-card w-full max-w-md rounded-2xl bg-[var(--bg-elevated)] p-6 shadow-2xl ring-1 ring-[var(--hairline-strong)]">
+    <div className="lab-auth flex h-full w-full items-center justify-center bg-[var(--bg-canvas)] p-4">
+      <div className="ui-modal-card w-full max-w-md rounded-3xl bg-[var(--bg-elevated)] p-7 shadow-2xl ring-1 ring-[var(--hairline-strong)]">
         <div className="mb-5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent-ink)]">
@@ -93,13 +94,13 @@ export function AuthGate({ note, locale, onToggleLocale, onAuthenticated }: Auth
             </div>
           )}
 
-          <button
+          <Button
             type="submit"
             disabled={submitting || !token.trim()}
-            className="ui-press w-full rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-[var(--accent-on-solid)] hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+            size="lg" loading={submitting} className="w-full"
           >
             {submitting ? t.authVerifying : t.authUnlock}
-          </button>
+          </Button>
         </form>
       </div>
     </div>

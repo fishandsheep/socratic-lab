@@ -1,3 +1,5 @@
+import { Dialog } from './knowns/Dialog.js';
+import { Button } from './knowns/Button.js';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Check, Sparkles, UserCog, X } from 'lucide-react';
 import type {
@@ -49,15 +51,6 @@ export function ProfileModal({
     setTutorStyle(profile.tutorStyle);
   }, [open, profile, learningDepth]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !saving) onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, saving, onClose]);
-
   if (!open) return null;
 
   function handleSubmit(e: FormEvent) {
@@ -70,19 +63,10 @@ export function ProfileModal({
   }
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="profile-modal-title"
-      className="ui-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
-      onClick={() => {
-        if (!saving) onClose();
-      }}
-    >
+    <Dialog titleId="profile-modal-title" onDismiss={saving ? undefined : onClose}>
       <form
         onSubmit={handleSubmit}
-        className="ui-modal-card flex max-h-[88vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-[var(--bg-elevated)] shadow-2xl ring-1 ring-[var(--hairline-strong)]"
-        onClick={(e) => e.stopPropagation()}
+        className="ui-modal-card flex max-h-[88vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-[var(--bg-elevated)]"
       >
         {/* Header */}
         <div className="flex items-start justify-between gap-3 border-b border-[var(--hairline)] px-5 py-4">
@@ -234,16 +218,16 @@ export function ProfileModal({
             >
               {t.cancel}
             </button>
-            <button
+            <Button
               type="submit"
               disabled={saving}
-              className="ui-press rounded-lg bg-[var(--accent)] px-4 py-1.5 text-xs font-semibold text-[var(--accent-on-solid)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
+              loading={saving}
             >
               {t.profileSaveBtn}
-            </button>
+            </Button>
           </div>
         </div>
       </form>
-    </div>
+    </Dialog>
   );
 }

@@ -12,7 +12,7 @@ export function SkillProgressCard({ snapshot, locale }: SkillProgressCardProps) 
   const overall = Math.min(100, Math.max(0, Math.round(snapshot.overallPercent)));
 
   return (
-    <div className="my-3.5 w-full max-w-full overflow-hidden rounded-2xl border border-[var(--hairline-strong)] bg-[var(--bg-surface)]/85 p-3.5">
+    <div className="my-3.5 w-full max-w-full overflow-hidden @container rounded-2xl border border-[var(--hairline)] bg-[var(--bg-pane)] p-4 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-[var(--hairline)] pb-2.5">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <Award className="h-4 w-4 shrink-0 text-[var(--accent-ink)]" />
