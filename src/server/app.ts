@@ -1,3 +1,4 @@
+import { speechRoutes } from './tts.js';
 import type { TutorId, TutorSelection } from '../shared/types.js';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
@@ -118,6 +119,7 @@ export function createApp(deps: AppDependencies): Hono {
   // Protect all other API routes
   const api = new Hono();
   api.use('*', auth.middleware());
+  api.route('/tts', speechRoutes());
 
   api.get('/agents', async (c) => {
     const agents = await orchestrator.listAgents();

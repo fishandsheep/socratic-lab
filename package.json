@@ -12,7 +12,8 @@
     "build:server": "tsc -p tsconfig.server.json",
     "start": "node dist/server/server/index.js",
     "typecheck": "tsc --noEmit",
-    "test": "node --test --import tsx src/server/__tests__/*.test.ts"
+    "test": "node --test --import tsx src/server/__tests__/*.test.ts",
+    "tts:check": "node scripts/check-neutts.mjs"
   },
   "dependencies": {
     "@hono/node-server": "^1.14.4",
@@ -39,5 +40,8 @@
     "tsx": "^4.19.4",
     "typescript": "^5.8.3",
     "vite": "^6.3.5"
+  },
+  "optionalDependencies": {
+    "neuttsjs": "1.0.0"
   }
 }

@@ -1,8 +1,11 @@
+import { useSpeech } from '../utils/useSpeech.js';
 import type { TutorSelection } from '../../shared/types.js';
 import { tutors } from '../../shared/tutors/registry.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
+  Volume2,
+  Square,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -291,6 +294,8 @@ function ToolCallsList({
 function SettledMessageActions({
   locale,
   content,
+  onSpeak,
+  speaking,
   canRetry,
   onRetry,
   onEdit,
@@ -298,6 +303,8 @@ function SettledMessageActions({
 }: {
   locale: Locale;
   content: string;
+  onSpeak?: () => void;
+  speaking?: boolean;
   canRetry?: boolean;
   onRetry?: () => void;
   onEdit?: () => void;
@@ -334,6 +341,13 @@ function SettledMessageActions({
         {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
         <span>{copied ? t.copied : t.copy}</span>
       </button>
+      {onSpeak && (
+        <button type="button" onClick={onSpeak}
+          className="ui-press inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)]">
+          {speaking ? <Square size={14} /> : <Volume2 size={14} />}
+          {speaking ? (locale === 'zh' ? '停止朗读' : 'Stop') : (locale === 'zh' ? '朗读' : 'Read aloud')}
+        </button>
+      )}
       {onEdit && (
         <button type="button" onClick={onEdit} disabled={editDisabled}
           className="ui-press inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)] disabled:opacity-40">
@@ -482,6 +496,7 @@ export function TutorPane(props: TutorPaneProps) {
   const currentAgent = agents.find((a) => a.id === activeAgentId);
   const isBusy = props.switchingTutor || Boolean(streaming && !streaming.isDone);
   const zh = locale === 'zh';
+  const speech = useSpeech(session?.id, zh);
   const selected = session?.activeTutorId ?? (session ? 'auto' : props.pendingTutor);
   const reason = session?.tutorSelectionReason === 'fallback'
     ? (zh ? '未识别到教学偏好，默认使用苏格拉底' : 'Default method for an unclear goal')
@@ -934,6 +949,8 @@ export function TutorPane(props: TutorPaneProps) {
                   <SettledMessageActions
                     locale={locale}
                     content={msg.content}
+                    speaking={speech.playing === msg.id}
+                    onSpeak={() => void speech.toggle(msg.id, msg.content)}
                     canRetry={msg.id === lastAssistantId && !streaming}
                     onRetry={onRetryLastTurn}
                   />

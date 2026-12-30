@@ -2,6 +2,8 @@
 
 Socratic Lab is a local-first learning workbench. Ask a question, explore a diagram, and test your ideas in a browser-based Linux terminal. Your local agent CLI runs the conversation. The tutor determines how the lesson is taught.
 
+Optional local read-aloud for tutor replies is available through [NeuTTS setup (中文)](docs/neutts.md).
+
 ## Choose a learning method
 
 Use the graduation cap in the message toolbar to choose a tutor. Try the same question with both methods, such as **Why do two processes see different data at the same address?**
