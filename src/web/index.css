@@ -31,20 +31,20 @@
 
   --background: var(--bg-canvas);
   --foreground: var(--ink-primary);
-  --primary: var(--ink-primary);
-  --primary-foreground: var(--bg-canvas);
+  --primary: var(--accent);
+  --primary-foreground: var(--accent-on-solid);
   --card: var(--bg-elevated);
   --muted: var(--bg-surface);
   --border: var(--hairline-strong);
   --ring: var(--accent);
 
   /* Surfaces (micro-luminance layering — surfaces over borders) */
-  --bg-canvas: #101012;
-  --bg-pane: #17171a;
-  --bg-surface: #232327;
-  --bg-surface-hover: #2b2b31;
-  --bg-surface-active: #303237;
-  --bg-elevated: #1b1b1f;
+  --bg-canvas: #0c0d10;
+  --bg-pane: #101216;
+  --bg-surface: #161920;
+  --bg-surface-hover: #1d212b;
+  --bg-surface-active: #232836;
+  --bg-elevated: #14171e;
   --bg-code: #12151b;
   --bg-terminal: #0f1115;
 
@@ -53,27 +53,27 @@
   --hairline-strong: rgba(255, 255, 255, 0.13);
 
   /* Ink scale (AA >= 4.5:1 across all readable roles) */
-  --ink-primary: #f4f4f5;
-  --ink-secondary: #d1d1d7;
-  --ink-muted: #a3a3ad;
-  --ink-placeholder: #9999a5;
+  --ink-primary: #f3f4f6;
+  --ink-secondary: #cfd5df;
+  --ink-muted: #98a1b0;
+  --ink-placeholder: #8a94a4;
 
-  /* Workspace accent */
-  --accent: #a5a2ff;
-  --accent-hover: #bfbdff;
-  --accent-ink: #b4b3ff;
-  --accent-soft: #9085ff21;
-  --accent-soft-hover: #9085ff38;
-  --accent-ring: #9085ff80;
-  --accent-on-solid: #101113;
+  /* Single Primary Accent — Warm Socratic Amber */
+  --accent: #f59e0b;
+  --accent-hover: #fbbf24;
+  --accent-ink: #fbbf24;
+  --accent-soft: rgba(245, 158, 11, 0.14);
+  --accent-soft-hover: rgba(245, 158, 11, 0.23);
+  --accent-ring: rgba(251, 191, 36, 0.42);
+  --accent-on-solid: #0c0d10;
 
   /* Semantic Status Tokens (strictly functional, never decorative) */
   --status-ok: #22c55e;
   --status-ok-ink: #4ade80;
   --status-ok-bg: rgba(34, 197, 94, 0.12);
 
-  --status-warn: #f6b644;
-  --status-warn-ink: #ffca65;
+  --status-warn: #f59e0b;
+  --status-warn-ink: #fbbf24;
   --status-warn-bg: rgba(245, 158, 11, 0.13);
 
   --status-err: #f43f5e;
@@ -82,7 +82,7 @@
 
   /* Inline code & syntax accents */
   --inline-code-bg: rgba(255, 255, 255, 0.07);
-  --inline-code-ink: #bebdff;
+  --inline-code-ink: #fcd34d;
 
   /* Motion Curves */
   --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
@@ -124,7 +124,7 @@
 
   --vis-amber-fill: #251b0d;
   --vis-amber-stroke: #d97706;
-  --vis-amber-accent: #ffca65;
+  --vis-amber-accent: #fbbf24;
   --vis-amber-badge-bg: rgba(245, 158, 11, 0.18);
   --vis-amber-badge-text: #fde68a;
   --vis-amber-group-bg: rgba(245, 158, 11, 0.08);
@@ -150,29 +150,29 @@
 :root[data-theme='light'] {
   color-scheme: light;
 
-  --bg-canvas: #fff;
-  --bg-pane: #f7f7f8;
-  --bg-surface: #f3f3f5;
-  --bg-surface-hover: #ebebef;
+  --bg-canvas: #ffffff;
+  --bg-pane: #f5f6f8;
+  --bg-surface: #eef1f5;
+  --bg-surface-hover: #e4e8ef;
   --bg-surface-active: #dae0ea;
-  --bg-elevated: #fff;
+  --bg-elevated: #ffffff;
   --bg-code: #f5f7fa;
   --bg-terminal: #f7f8fa;
 
   --hairline: rgba(15, 23, 42, 0.08);
   --hairline-strong: rgba(15, 23, 42, 0.15);
 
-  --ink-primary: #19191c;
-  --ink-secondary: #424249;
-  --ink-muted: #676771;
-  --ink-placeholder: #767680;
+  --ink-primary: #0f172a;
+  --ink-secondary: #334155;
+  --ink-muted: #515e72;
+  --ink-placeholder: #5a677c;
 
-  --accent: #5549da;
-  --accent-hover: #4739c4;
-  --accent-ink: #5244ce;
-  --accent-soft: #6457f513;
-  --accent-soft-hover: #6457f522;
-  --accent-ring: #6457f55c;
+  --accent: #b45309;
+  --accent-hover: #92400e;
+  --accent-ink: #9a4408;
+  --accent-soft: rgba(217, 119, 6, 0.11);
+  --accent-soft-hover: rgba(217, 119, 6, 0.18);
+  --accent-ring: rgba(217, 119, 6, 0.3);
   --accent-on-solid: #ffffff;
 
   --status-ok: #059669;
@@ -188,7 +188,7 @@
   --status-err-bg: rgba(225, 29, 72, 0.10);
 
   --inline-code-bg: rgba(15, 23, 42, 0.06);
-  --inline-code-ink: #5743bc;
+  --inline-code-ink: #9a4408;
 
   /* Compatibility mappings for any residual Tailwind zinc utility classes */
   --color-zinc-50: #0f172a;
@@ -201,7 +201,7 @@
   --color-zinc-700: #cbd5e1;
   --color-zinc-800: #e2e8f0;
   --color-zinc-900: #ffffff;
-  --color-zinc-950: #f7f7f8;
+  --color-zinc-950: #f5f6f8;
 
   /* Interactive Visual Diagram SVG Tokens (Light Theme) */
   --vis-canvas-bg: #fafbfc;
@@ -237,7 +237,7 @@
   --vis-emerald-group-stroke: rgba(5, 150, 105, 0.3);
 
   --vis-amber-fill: #fffbeb;
-  --vis-amber-stroke: #f6b644;
+  --vis-amber-stroke: #f59e0b;
   --vis-amber-accent: #d97706;
   --vis-amber-badge-bg: #fef3c7;
   --vis-amber-badge-text: #92400e;

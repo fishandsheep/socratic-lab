@@ -18,7 +18,10 @@ import {
   Brain,
   Check,
   ChevronDown,
-  GitBranch,
+  Atom,
+  MessagesSquare,
+  Network,
+  Sparkles,
   GraduationCap,
   Keyboard,
   Loader2,
@@ -401,9 +404,9 @@ export function ComposerBar({
   const zh = locale === 'zh';
   const tutorLabel = zh ? '选择导师' : 'Select tutor';
   const tutorOptions = [
-    { id: 'auto', label: zh ? '自动选择' : 'Auto', hint: zh ? '根据学习目标匹配导师' : 'Match your learning goal' },
-    { id: 'socrates', label: tutors.socrates[locale], hint: zh ? '用问题引导我思考' : 'Guide me with questions' },
-    { id: 'feynman', label: tutors.feynman[locale], hint: zh ? '用类比帮我理解，再让我复述' : 'Explain, then let me teach it back' },
+    { id: 'auto', icon: <Sparkles />, label: zh ? '自动选择' : 'Auto', hint: zh ? '根据学习目标匹配导师' : 'Match your learning goal' },
+    { id: 'socrates', icon: <MessagesSquare />, label: tutors.socrates[locale], hint: zh ? '用问题引导我思考' : 'Guide me with questions' },
+    { id: 'feynman', icon: <Atom />, label: tutors.feynman[locale], hint: zh ? '用类比帮我理解，再让我复述' : 'Explain, then let me teach it back' },
   ] as const;
   const tutorName = selectedTutor === 'auto' ? tutorOptions[0].label : tutors[selectedTutor][locale];
 
@@ -805,13 +808,14 @@ export function ComposerBar({
                 trigger={
                   <Button variant="ghost" size="sm" disabled={isBusy}
                     aria-label={tutorLabel + ' · ' + tutorName}
-                    icon={<GraduationCap />} iconRight={<ChevronDown />}>
+                    title={tutorName}
+                    icon={<GraduationCap />} iconRight={<ChevronDown className="kncc-chevron" />}>
                     <span className="hidden @min-[500px]:inline">{tutorName}</span>
                   </Button>
                 }
                 items={tutorOptions.filter(({ id }) => !hasMessages || id !== 'auto')
-                  .map(({ id, label, hint }) => ({
-                    id, label, description: hint, kind: 'radio', checked: id === selectedTutor,
+                  .map(({ id, label, hint, icon }) => ({
+                    id, label, icon, description: hint, kind: 'radio', checked: id === selectedTutor,
                   }))}
                 onSelect={({ id }) => {
                   const tutor = tutorOptions.find(item => item.id === id);
@@ -829,18 +833,13 @@ export function ComposerBar({
                 <button
                   type="button"
                   disabled={isBusy}
-                  aria-expanded={openMenu === 'model'}
-                  aria-label="Select agent and model"
+                  aria-label={`${zh ? '选择模型' : 'Select agent and model'} · ${modelDisplayLabel}`}
                   title={
                     selectedModel
                       ? `${currentAgent?.name ?? activeAgentId} · ${selectedModel.providerName} / ${selectedModel.displayName || selectedModel.name}`
                       : currentAgent?.name
                   }
-                  className={`ui-press inline-flex min-w-0 max-w-[260px] items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs disabled:opacity-50 ${
-                    openMenu === 'model'
-                      ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)]'
-                      : 'bg-[var(--bg-canvas)]/70 text-[var(--ink-primary)] hover:bg-[var(--bg-surface-hover)]'
-                  }`}
+                  className="kncc-picker ui-press inline-flex min-w-0 max-w-[260px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-[var(--ink-primary)] disabled:opacity-50"
                 >
                   <span
                     className={`h-1.5 w-1.5 shrink-0 rounded-full ${liveDotClass}`}
@@ -856,14 +855,10 @@ export function ComposerBar({
                       </span>
                     </>
                   )}
-                  <span className="min-w-0 truncate text-xs font-medium text-[var(--ink-primary)]">
+                  <span className="min-w-0 truncate">
                     {modelDisplayLabel}
                   </span>
-                  <ChevronDown
-                    className={`h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)] transition-transform duration-200 ${
-                      openMenu === 'model' ? 'rotate-180' : ''
-                    }`}
-                  />
+                  <ChevronDown className="kncc-chevron size-3.5 shrink-0" />
                 </button>
               }
             >
@@ -1036,13 +1031,7 @@ export function ComposerBar({
                         ? t.thinkingToggleTooltipOn
                         : t.thinkingToggleTooltipOff
                     }
-                    className={`ui-press inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-xs font-medium disabled:opacity-50 ${
-                      activeThinkingEnabled
-                        ? openMenu === 'thinking'
-                          ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)]'
-                          : 'bg-[var(--bg-canvas)]/70 text-[var(--ink-primary)] hover:bg-[var(--bg-surface-hover)]'
-                        : 'text-[var(--ink-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--ink-primary)]'
-                    }`}
+                    className="kncc-picker ui-press inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-xs font-medium text-[var(--ink-muted)] aria-pressed:text-[var(--ink-primary)] disabled:opacity-50"
                   >
                     <Brain className="h-3.5 w-3.5 shrink-0" />
                     <span className="hidden @min-[560px]:inline">
@@ -1052,13 +1041,7 @@ export function ComposerBar({
                           ? effectiveEffortObj.name
                           : t.thinkingToggleLabel}
                     </span>
-                    {availableEfforts.length > 0 && (
-                      <ChevronDown
-                        className={`h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)] transition-transform duration-200 ${
-                          openMenu === 'thinking' ? 'rotate-180' : ''
-                        }`}
-                      />
-                    )}
+                    <ChevronDown className="kncc-chevron size-3.5 shrink-0" />
                   </button>
                 }
               >
@@ -1077,6 +1060,7 @@ export function ComposerBar({
                   <button
                     type="button"
                     role="switch"
+                    aria-label={t.thinkingModeTitle}
                     aria-checked={activeThinkingEnabled}
                     disabled={isBusy}
                     onClick={onToggleThinking}
@@ -1162,14 +1146,14 @@ export function ComposerBar({
                 title={t.visualComposerTooltip}
                 className="ui-press inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--accent-ink)] disabled:opacity-40"
               >
-                <GitBranch className="h-4 w-4 shrink-0" />
+                <Network className="h-4 w-4 shrink-0" />
               </button>
             )}
             <button
               type="button"
               onClick={onToggleAutoAttachTerminal}
               aria-pressed={autoAttachTerminal}
-              aria-label={t.labSyncShort}
+              aria-label={autoAttachTerminal && terminalLineCount ? `${t.labSyncShort} · ${terminalLineCount}` : t.labSyncShort}
               title={autoAttachTerminal ? t.labSyncTooltipOn : t.labSyncTooltipOff}
               className={`ui-press inline-flex h-8 items-center justify-center gap-1.5 rounded-full px-2.5 text-xs font-medium ${
                 autoAttachTerminal
@@ -1177,9 +1161,9 @@ export function ComposerBar({
                   : 'text-[var(--ink-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--ink-primary)]'
               }`}
             >
-              <Terminal className="h-3.5 w-3.5 shrink-0" />
+              <Terminal className="size-4 shrink-0" />
               {autoAttachTerminal && (
-                <span className="tabular-nums-mono text-xs">
+                <span className="hidden tabular-nums-mono text-xs @min-[370px]:inline">
                   {terminalLineCount > 0 ? `${terminalLineCount}` : 'ON'}
                 </span>
               )}
@@ -1190,7 +1174,7 @@ export function ComposerBar({
                 aria-label={isBusy ? t.stop : t.send}
                 title={isBusy ? t.stop : t.send}
                 icon={isBusy ? <Square className="fill-current" /> : <ArrowUp />}
-                className="rounded-full"
+                className="kncc-send rounded-full"
                 disabled={!isBusy && !draftInput.trim()}
                 onClick={() => {
                   setOpenMenu(null);

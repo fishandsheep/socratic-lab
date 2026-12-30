@@ -83,3 +83,15 @@
   - 桌面欢迎页：`visibleProfileBtns: 1`、`depthBtnOnWelcome: 0`、`hasTls: true`、`hasRefresh: true`
   - 移动端欢迎页：`visibleProfileBtns: 1`（重复按钮已消除）
   - 活跃会话页：`depthBtnInActiveSession: 1`、`hasDepthCard: true`、`hasNextConcepts: true`、`leaksRawJson: false`、`pageErrors: []`
+
+## 2026-12-30 · 工作台 UI
+基线为 7a36450，本轮范围为组件、workspace.css 与 UI 测试，保留此前未提交的穿透相关调整。按 00-brief 本轮目标做双轴检查。
+
+### 规范
+未发现硬性违规。1 项建议已处理，图标色名复用 VisualTone，避免拼错 CSS 变量。新增 StudyBook.tsx 随本轮文件交付。
+
+### 需求
+发现 1 项匹配顺序问题。神经网络先命中普通网络，先补失败用例再修正。缩窄模型关键词，避免 Git 对象模型误用 AI 图标。测试覆盖固定主题、生成主题、历史标题与未知标题。保留原主题色值，未改教学、认证协议。
+
+### 证据
+Chromium 1360、390、320 像素宽度验证浅深色、主题展开收起、导师菜单、键盘输入与模型菜单，320 像素开启减弱动画。各宽度工作台与输入工具栏均无横向溢出。一次移动端预检出现 dimensions 报错，后续多轮未复现，保留为观察项。类型、构建与 56 项测试通过。Vite 仍提示按需加载的终端相关大文件。公网只验证登录页，不经 HTTP 传令牌。

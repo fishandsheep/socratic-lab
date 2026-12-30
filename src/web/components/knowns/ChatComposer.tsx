@@ -28,7 +28,7 @@ export function ComposerInput({ compact, value, ref, ...props }: Omit<ComponentP
       ref={ref}
       rows={1}
       value={value}
-      className={`block w-full resize-none [overflow-wrap:anywhere] bg-transparent text-base leading-relaxed text-[var(--ink-primary)] outline-none lg:text-[14.5px] ${
+      className={`block w-full resize-none [overflow-wrap:anywhere] bg-transparent caret-[var(--accent)] text-base leading-relaxed text-[var(--ink-primary)] outline-none lg:text-[14.5px] ${
         compact ? 'px-3 pt-2 pb-1' : 'px-4 pt-3.5 pb-3'
       }`}
     />

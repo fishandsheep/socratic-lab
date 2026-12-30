@@ -95,6 +95,8 @@ npm run dev
 - Web UI: `http://127.0.0.1:5173`
 - Hono API: `http://127.0.0.1:3737`
 
+Localhost keeps hot reload. When the Host header contains a remote address, Vite proxies the homepage and assets to Hono if `dist/web/index.html` exists. Run `npm run build:web` after frontend changes to refresh that bundle. For public access, use an HTTPS tunnel to the production server on port 3737. The Vite development server exposes development files.
+
 ### 3. Production mode (Recommended for daily use & remote tunnels)
 
 ```bash

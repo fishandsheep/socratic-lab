@@ -1,7 +1,8 @@
+import { gunzipSync } from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, it, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LearningStore } from '../db.js';
@@ -286,6 +287,31 @@ describe('Socratic Lab backend', () => {
     assert.equal(msgs[0].terminalContext, '$ uname -s\nLinux');
     assert.equal(msgs[1].thinking, 'Check baseline intuition.');
     store2.close();
+  });
+
+  it('compresses built assets when the browser accepts gzip', async (t) => {
+    const store = new LearningStore(':memory:');
+    t.after(() => store.close());
+    const staticDir = join(mkdtempSync(join(tempDir, 'web-')), 'dist');
+    const script = 'void 0;'.repeat(500);
+    const app = createApp({
+      store,
+      auth: new AuthManager({ token: 'test-token', tokenSource: 'env', requireAuthLocal: false }),
+      orchestrator: new AgentOrchestrator(store, process.cwd(), [createStubAdapter()]),
+      labDistros: new LabDistroManager(tempDir),
+      staticDir,
+    });
+    // The first web build can finish after the API has started.
+    mkdirSync(join(staticDir, 'assets'), { recursive: true });
+    writeFileSync(join(staticDir, 'assets/main.js'), script);
+    const compressed = await app.request('/assets/main.js', {
+      headers: { 'accept-encoding': 'gzip' },
+    });
+    assert.equal(compressed.headers.get('content-encoding'), 'gzip');
+    assert.match(compressed.headers.get('vary') ?? '', /Accept-Encoding/i);
+    assert.equal(gunzipSync(await compressed.arrayBuffer()).toString(), script);
+    const plain = await app.request('/assets/main.js');
+    assert.equal(await plain.text(), script);
   });
 
   it('enforces token authentication for remote/proxied requests and sets COOP/COEP headers', async () => {

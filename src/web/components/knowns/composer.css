@@ -3,11 +3,65 @@
   --kn-accent-foreground: var(--primary-foreground);
   background: var(--bg-elevated);
   box-shadow: 0 0 0 1px var(--hairline-strong), 0 2px 4px #00000008, 0 8px 24px -12px #0003;
-  transition: box-shadow 180ms ease;
+  transition: box-shadow var(--kn-dur) var(--kn-ease-out);
 }
 
 .kn-composer:has(textarea:focus-visible) {
   box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px var(--accent-soft), 0 8px 24px -12px #0003;
+}
+
+.kncc-picker {
+  min-height: 30px;
+  background-color: color-mix(in srgb, var(--bg-surface) 60%, transparent);
+}
+
+.kncc-chevron {
+  color: var(--ink-muted);
+  transition: rotate var(--kn-dur-slow) var(--kn-ease-out);
+}
+
+.composer-tools button[aria-expanded="true"] {
+  color: var(--accent-ink);
+  background-color: var(--accent-soft);
+}
+
+.composer-tools [aria-expanded="true"] .kncc-chevron {
+  color: currentColor;
+  rotate: 180deg;
+}
+
+.composer-tools button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+@media (pointer: coarse) {
+  .composer-tools button { min-height: 36px; min-width: 36px; }
+}
+
+@container (width < 420px) {
+  .composer-tools .kncc-chevron { display: none; }
+  .composer-tools button[aria-haspopup="menu"] { gap: 0; }
+}
+
+@media (hover: hover) {
+  .kn-composer:hover:not(:focus-within) {
+    box-shadow: 0 0 0 1px var(--accent-ring), 0 8px 26px -12px #0003;
+  }
+
+  .kncc-picker:enabled:hover:not([aria-expanded="true"]) {
+    color: var(--ink-primary);
+    background-color: var(--bg-surface-hover);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .kncc-send svg {
+    transition: translate var(--kn-dur) var(--kn-ease-out);
+  }
+
+  .kncc-send:enabled:hover .lucide-arrow-up { translate: 0 -2px; }
+  .kncc-send:enabled:active .lucide-arrow-up { translate: 0 0; }
 }
 
 @keyframes kncc-orbit { to { transform: translate(-50%, -50%) rotate(360deg); } }
@@ -19,6 +73,7 @@
 .dark .kncc-band, [data-theme="dark"] .kncc-band { background: conic-gradient(from 0deg, transparent 0deg, transparent 215deg, color-mix(in srgb, var(--kncc-c) 18%, transparent) 250deg, color-mix(in srgb, var(--kncc-c) 56%, transparent) 295deg, color-mix(in srgb, var(--kncc-c) 82%, transparent) 325deg, color-mix(in srgb, var(--kncc-c) 44%, transparent) 345deg, transparent 360deg); }
 .kncc-glow:not([data-on]) .kncc-band { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) {
-  .kncc-band { animation: none !important; transform: translate(-50%, -50%); background: color-mix(in srgb, var(--kncc-c) 45%, transparent); }
-  .kncc-glow { transition: none; }
+  .kncc-glow .kncc-ring .kncc-band { animation: none; transform: translate(-50%, -50%); background: color-mix(in srgb, var(--kncc-c) 45%, transparent); }
+  .kn-composer, .kncc-glow, .kncc-chevron, .composer-tools button { transition: none; }
+  .composer-tools button:enabled:active { transform: none; scale: none; }
 }

@@ -2,11 +2,9 @@ import { LabMark } from './LabMark.js';
 import { Input } from './knowns/ui/input.js';
 import { Button } from './knowns/ui/button.js';
 import { SidebarHeader, SidebarContent, SidebarFooter } from './knowns/Sidebar.js';
-import { tutors } from '../../shared/tutors/registry.js';
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
-  History,
   Check,
   LogOut,
   PanelLeftClose,
@@ -17,7 +15,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { AgentId, Locale, SessionRecord } from '../../shared/types.js';
+import type { Locale, SessionRecord } from '../../shared/types.js';
 import { MESSAGES } from '../i18n.js';
 
 interface SidebarProps {
@@ -33,12 +31,6 @@ interface SidebarProps {
   onCollapseDesktop?: () => void;
   onCloseMobile?: () => void;
 }
-
-const AGENT_META: Record<AgentId, { label: string; dot: string }> = {
-  antigravity: { label: 'agy', dot: 'bg-sky-400' },
-  opencode: { label: 'opencode', dot: 'bg-[var(--status-ok)]' },
-  codex: { label: 'codex', dot: 'bg-violet-400' },
-};
 
 /**
  * Strips repetitive Socratic starter-prompt prefixes for scannable sidebar display
@@ -82,14 +74,6 @@ export function Sidebar({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [pendingDeleteSession]);
-
-  function formatRelativeTime(ts: number): string {
-    const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-    if (diffSec < 60) return t.justNow;
-    if (diffSec < 3600) return t.minsAgo(Math.floor(diffSec / 60));
-    if (diffSec < 86400) return t.hoursAgo(Math.floor(diffSec / 3600));
-    return new Date(ts).toLocaleDateString(locale === 'zh' ? 'zh-CN' : 'en-US');
-  }
 
   function startEdit(session: SessionRecord) {
     setPendingDeleteSession(null);
@@ -175,10 +159,9 @@ export function Sidebar({
         />
       </SidebarHeader>
       <SidebarContent>
-        <div className="flex items-center gap-2 px-2 text-xs font-medium text-[var(--ink-muted)]">
-          <History className="size-3.5" />
+        <div className="flex items-center gap-2 px-2 pt-1 text-xs font-medium text-[var(--ink-secondary)]">
           {locale === 'zh' ? '学习记录' : 'History'}
-          <span className="ml-auto tabular-nums">{filtered.length}</span>
+          <span className="ml-auto min-w-5 rounded-md bg-[var(--bg-surface-active)] px-1.5 py-0.5 text-center text-[11px] tabular-nums">{filtered.length}</span>
         </div>
         {filtered.length === 0 ? (
           <div className="mx-1 rounded-xl border border-dashed border-border px-4 py-6 text-center text-xs leading-relaxed text-muted-foreground">
@@ -188,18 +171,18 @@ export function Sidebar({
           <ul className="space-y-1">
             {filtered.map((session) => {
               const active = session.id === activeSessionId;
-              const agentMeta = AGENT_META[session.agentId];
               const isEditing = editingId === session.id;
               const isDeleting = deletingId === session.id;
 
               return (
-                <li key={session.id} className="group relative">
+                <li key={session.id} className="group relative rounded-xl">
                   {isEditing ? (
                     <form
                       onSubmit={(e) => submitEdit(e, session.id)}
                       className="flex items-center gap-1 rounded-xl bg-[var(--bg-surface-active)] p-2"
                     >
                       <input
+                        aria-label={t.renameSession}
                         autoFocus
                         type="text"
                         value={editingTitle}
@@ -235,10 +218,10 @@ export function Sidebar({
                           setPendingDeleteSession(null);
                           onSelect(session.id);
                         }}
-                        className={`ui-press relative w-full rounded-xl px-3 py-2.5 text-left disabled:opacity-40 ${
+                        className={`ui-press relative w-full rounded-xl px-3 py-2.5 text-left transition-colors disabled:opacity-40 ${
                           active
                             ? 'bg-[var(--accent-soft)] text-[var(--ink-primary)]'
-                            : 'bg-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-surface)]/55'
+                            : 'bg-transparent text-[var(--ink-secondary)] group-hover:bg-[var(--bg-surface)] group-focus-within:bg-[var(--bg-surface)]'
                         }`}
                       >
                         {active && (
@@ -247,43 +230,15 @@ export function Sidebar({
                             className="absolute top-2.5 bottom-2.5 left-0 w-[3px] rounded-r-full bg-[var(--accent)]"
                           />
                         )}
-                        <div
-                          className="truncate pr-12 text-[13px] font-medium leading-snug text-[var(--ink-primary)]"
+                        <span
+                          className="block truncate pr-16 text-[13px] font-medium leading-5 pointer-fine:pr-0 pointer-fine:group-hover:pr-14 pointer-fine:group-focus-within:pr-14"
                           title={session.title}
                         >
                           {formatSessionDisplayTitle(session.title)}
-                        </div>
-                        <div className="mt-1.5 flex items-center gap-1.5 text-xs text-[var(--ink-muted)]">
-                          <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap tabular-nums-mono">
-                            <span className={`h-1.5 w-1.5 rounded-full ${agentMeta.dot}`} />
-                            <span>{agentMeta.label}</span>
-                          </span>
-                          <span aria-hidden="true">·</span>
-                          <span className="shrink-0 whitespace-nowrap">
-                            {session.activeTutorId ? tutors[session.activeTutorId][locale] : (locale === 'zh' ? '自动选择' : 'Auto')}
-                          </span>
-                          <span className="ml-auto shrink-0 whitespace-nowrap tabular-nums">
-                            {formatRelativeTime(session.updatedAt)}
-                          </span>
-                        </div>
-                        {session.skillMap && (
-                          <div className="mt-2 flex items-center gap-2">
-                            <div className="h-1 flex-1 overflow-hidden rounded-full bg-[var(--bg-surface-active)]">
-                              <div
-                                className="h-full rounded-full bg-[var(--accent)] transition-all duration-300"
-                                style={{
-                                  width: `${Math.min(100, Math.max(0, session.skillMap.overallPercent))}%`,
-                                }}
-                              />
-                            </div>
-                            <span className="shrink-0 whitespace-nowrap tabular-nums-mono text-xs leading-none text-[var(--ink-muted)]">
-                              {session.skillMap.overallPercent}%
-                            </span>
-                          </div>
-                        )}
+                        </span>
                       </button>
 
-                      <div className="absolute top-2 right-1.5 flex items-center gap-0.5 opacity-100 transition-opacity duration-150 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100">
+                      <div className="absolute inset-y-0 right-2 flex items-center transition-opacity duration-150 pointer-fine:pointer-events-none pointer-fine:opacity-0 pointer-fine:group-hover:pointer-events-auto pointer-fine:group-hover:opacity-100 pointer-fine:group-focus-within:pointer-events-auto pointer-fine:group-focus-within:opacity-100">
                         <button
                           type="button"
                           onClick={(e) => {
@@ -292,7 +247,7 @@ export function Sidebar({
                           }}
                           title={t.renameSession}
                           aria-label={t.renameSession}
-                          className="ui-press rounded-md p-1 text-[var(--ink-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--ink-primary)]"
+                          className="ui-press rounded-md p-2 text-[var(--ink-secondary)] pointer-fine:p-1.5 hover:bg-[var(--bg-surface-hover)] hover:text-[var(--ink-primary)]"
                         >
                           <Pencil className="h-3.5 w-3.5" />
                         </button>
@@ -304,7 +259,7 @@ export function Sidebar({
                           }}
                           title={t.deleteSession}
                           aria-label={t.deleteSession}
-                          className="ui-press rounded-md p-1 text-[var(--ink-muted)] hover:bg-[var(--status-err-bg)] hover:text-[var(--status-err-ink)]"
+                          className="ui-press rounded-md p-2 text-[var(--ink-secondary)] pointer-fine:p-1.5 hover:bg-[var(--status-err-bg)] hover:text-[var(--status-err-ink)]"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>

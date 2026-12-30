@@ -30,3 +30,9 @@
 
 ## Suggested Next Move
 进入 **`orch-outclass`**（竞品对标），挑选 3–4 个标杆学习/沙箱产品，明确哪些体验必须对齐、哪些要超越、哪些保持 Socratic Lab 独有优势，再据此排定 `orch-ship` 任务清单（并顺手初始化 Git 基线提交以便收口审查）。
+
+## 2026-12-30 · 界面基线
+- 状态：feat/knowns-ui-redesign，已有两次本地 UI 提交，未推送。保留前轮公网优化、AGENTS.md 和 .oil-ui/。gh 未列出开放 PR 或 issue。
+- 环境：Node 26.15.1、Chromium、Docker CLI 可用。无须容器或提权。
+- 验证：build、typecheck、55 项测试通过，超过旧交接的 28 项。浏览器核对新建学习页。旧版全链路结论不外推到本轮。
+- 本次按 orch 默认连续推进，失败先定位复验。下一步对照控件层次与交互。

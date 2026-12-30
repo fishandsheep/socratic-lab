@@ -1,3 +1,4 @@
+import { StudyBook } from './StudyBook.js';
 import { LabMark } from './LabMark.js';
 import { Popover } from './knowns/ui/popover.js';
 import { Input } from './knowns/ui/input.js';
@@ -24,7 +25,9 @@ import {
   Pencil,
   PanelLeftOpen,
   PanelRightClose,
-  RefreshCw,
+  Compass,
+  PanelsTopLeft,
+  SlidersHorizontal,
   SendToBack,
   Sun,
   Terminal,
@@ -520,6 +523,27 @@ export function TutorPane(props: TutorPaneProps) {
   const displayedTopics: SuggestedTopicItem[] =
     aiTopics && aiTopics.length > 0 ? aiTopics : mapStarterTopicsToItems(locale);
 
+  function renderTopic(topic: SuggestedTopicItem, idx: number) {
+    return (
+      <button
+        key={topic.id}
+        type="button"
+        disabled={isBusy || refreshingTopics}
+        onClick={() => onPickStarterTopic(topic)}
+        style={{ animationDelay: `${idx * 38}ms` }}
+        className={`topic-card ${shouldAnimateWelcome ? 'ui-stagger-in' : ''}`}
+        title={topic.description}
+      >
+        <TopicIcon id={topic.id} label={`${topic.title} ${topic.tag}`} />
+        <span className="min-w-0">
+          <span className="block text-sm font-medium leading-snug">{topic.title}</span>
+          <span className="mt-1 block text-xs text-muted-foreground">{topic.tag}</span>
+        </span>
+        <ArrowUpRight aria-hidden className="topic-arrow ml-auto size-4 shrink-0" />
+      </button>
+    );
+  }
+
   const inlineComposer = welcome && !isTouchMobile;
   const composer = (
     <div
@@ -678,6 +702,9 @@ export function TutorPane(props: TutorPaneProps) {
             <Button className="hidden lg:flex" icon={<PanelLeftOpen />} variant="ghost"
               onClick={onToggleDesktopSidebar} aria-label={t.showSidebar} />
           )}
+          {session ? <TopicIcon label={session.title} compact /> : (
+            <PanelsTopLeft aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+          )}
           <span className="truncate text-sm font-medium" title={session?.title}>
             {session ? formatSessionDisplayTitle(session.title) : zh ? '学习工作台' : 'Workspace'}
           </span>
@@ -819,13 +846,14 @@ export function TutorPane(props: TutorPaneProps) {
           {welcome && (
             <div className="welcome">
               <div className="intro">
-                <LabMark className="lab-mark" />
+                <StudyBook />
                 <h1>{t.welcomeTitle}</h1>
                 <p>{t.welcomeSubtitle}</p>
               </div>
               {inlineComposer && composer}
               <div className="flex items-center justify-between gap-1 pb-3 pt-6">
-                <h2 className="pl-1 text-[13px] font-medium text-muted-foreground">
+                <h2 className="flex min-w-0 items-center gap-2 pl-1 text-sm font-medium">
+                  <Compass className="size-4 shrink-0 text-[var(--accent-ink)]" aria-hidden />
                   {aiTopics?.length ? t.topicsAiBadge : zh ? '推荐主题' : 'Suggested topics'}
                 </h2>
                 <div className="flex items-center gap-1">
@@ -841,7 +869,7 @@ export function TutorPane(props: TutorPaneProps) {
                     align="end"
                     className="w-80 max-w-[90vw]"
                     trigger={
-                      <Button icon={<RefreshCw />} size="sm" variant="ghost" disabled={isBusy || refreshingTopics}
+                      <Button icon={<SlidersHorizontal />} size="sm" variant="ghost" disabled={isBusy || refreshingTopics}
                         loading={refreshingTopics}>
                         {refreshingTopics ? t.topicsRefreshingBtn : zh ? '定制主题' : 'Customize'}
                       </Button>
@@ -863,31 +891,15 @@ export function TutorPane(props: TutorPaneProps) {
                   </Popover>
                 </div>
               </div>
-              <div className={`topic-grid ${refreshingTopics ? 'opacity-50' : ''}`}>
-                {displayedTopics.slice(0, allTopics ? undefined : 4).map((topic, idx) => (
-                  <button
-                    key={topic.id}
-                    type="button"
-                    disabled={isBusy || refreshingTopics}
-                    onClick={() =>
-                      onPickStarterTopic(topic)
-                    }
-                    style={
-                      shouldAnimateWelcome
-                        ? ({ ['--stagger-i' as string]: idx } as React.CSSProperties)
-                        : undefined
-                    }
-                    className={`topic-card group ${shouldAnimateWelcome ? 'ui-stagger-in' : ''}`}
-                    title={topic.description}
-                  >
-                    <TopicIcon id={topic.id} />
-                    <span className="min-w-0">
-                      <span className="block text-xs text-muted-foreground">{topic.tag}</span>
-                      <span className="mt-1 block text-sm font-medium leading-snug">{topic.title}</span>
-                    </span>
-                    <ArrowUpRight className="ml-auto size-4 shrink-0 text-muted-foreground group-hover:text-[var(--accent-ink)]" />
-                  </button>
-                ))}
+              <div aria-busy={refreshingTopics} className={refreshingTopics ? 'opacity-50' : ''}>
+                <div className="topic-grid">{displayedTopics.slice(0, 4).map(renderTopic)}</div>
+                {displayedTopics.length > 4 && (
+                  <div className="more-topics" inert={!allTopics}>
+                    <div>
+                      <div className="topic-grid">{displayedTopics.slice(4).map(renderTopic)}</div>
+                    </div>
+                  </div>
+                )}
               </div>
               {displayedTopics.length > 4 && (
                 <button
@@ -897,7 +909,7 @@ export function TutorPane(props: TutorPaneProps) {
                   className="ui-press mx-auto mt-3 flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs text-[var(--ink-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)]"
                 >
                   {allTopics ? (zh ? '收起' : 'Show fewer') : (zh ? '查看全部主题' : 'View all topics')}
-                  <ChevronDown className={`size-3.5 ${allTopics ? 'rotate-180' : ''}`} />
+                  <ChevronDown className={`size-3.5 motion-safe:transition-transform motion-safe:duration-300 ${allTopics ? 'rotate-180' : ''}`} />
                 </button>
               )}
             </div>

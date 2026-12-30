@@ -1,5 +1,15 @@
 # Handoff — Socratic Lab
 
+## 2026-12-30 · 工作台界面
+
+保留深浅色主题，更新欢迎插图、主题与历史图标、输入区控件及动效。改动包含新增 src/web/components/StudyBook.tsx。公网入口沿用上轮优化，前端更新后执行 npm run build:web。
+
+- 已验证 npm run typecheck、npm test（56 项）、npm run build、Chromium 双主题桌面与移动布局、减弱动态效果、公网登录页。
+- 最终失败项与阻塞项均无。移动预检曾有一次 dimensions 报错，后续未复现。终端异步块仍有体积提示。
+- 未执行公网明文登录、真实 AI 发消息、实体手机测试。本轮未提交或推送。
+
+## 历史记录
+
 > Updated: 2026-12-18 (after Iteration 2 — Personalized Socratic Learning Loop + `orch-review` quality gate passed)
 
 ## Current State

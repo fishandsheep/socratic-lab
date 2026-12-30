@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
@@ -17,6 +18,15 @@ export default defineConfig({
     port: 5173,
     headers: coopCoepHeaders,
     proxy: {
+      // Keep local HMR while serving the smaller production bundle over tunnels.
+      '^/(?:index[.]html|assets/.*)?(?:[?].*)?$': {
+        target: 'http://127.0.0.1:3737',
+        changeOrigin: false,
+        bypass(req) {
+          const local = /^(localhost|127[.]0[.]0[.]1|\[::1\])(:\d+)?$/i.test(req.headers.host ?? '');
+          if (local || !existsSync('dist/web/index.html')) return req.url;
+        },
+      },
       '/api': {
         target: 'http://127.0.0.1:3737',
         changeOrigin: false,
@@ -49,7 +59,6 @@ export default defineConfig({
           ) {
             return 'markdown';
           }
-          if (id.includes('node_modules/unkernel/')) return 'unkernel';
           if (id.includes('node_modules/react') || id.includes('node_modules/lucide-react')) {
             return 'vendor';
           }

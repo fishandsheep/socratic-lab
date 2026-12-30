@@ -15,3 +15,10 @@
 | T9 | 流式稳定器 + 交互卡片与学习设置弹窗 | `markdownStabilizer.ts` 防闪烁处理 `depth-picker`/`next-concepts`；新增 `DepthPickerCard`、`NextConceptsCard`、`ProfileModal` 并接入 `MarkdownMessage` | `streaming.test.ts` + `typecheck` + UI 实测 | done |
 | T10 | App / TutorPane 联动、欢迎页 AI 换一批与 i18n | 顶栏个人设置入口与会话深度切换；欢迎页领域筛选 + AI 换一批 + `localStorage` 缓存；点击推荐概念一键开新会话；中英双语词条齐备 | `typecheck` + `npm run build` + 真实浏览器 E2E 验证 | done |
 | T11 | `orch-review` 代码审查与根因修复 | 以 `1faf506` 为基线运行双轴 code-review（standards + spec），修复实质性问题并补充防回归测试，写入 `orch/04-review.md` 与 `walkthrough.md` | 全量 `typecheck`、28/28 单测、生产构建与 Chromium 桌面/移动端真机复验全部通过 | done |
+
+## 2026-12-30 · 交互打磨
+|任务|验收|验证|状态|
+|---|---|---|---|
+|首页与主题|语义图标、展开动效、双主题|Chromium 1360、390、320 双主题|完成|
+|侧栏和编辑器|历史识别、操作反馈|Chromium 1360、390、320 双主题|完成|
+|回归|移动端、减弱动画、双轴审查|双轴审查、56 项测试、构建、类型及 Chromium 通过|完成|

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { TopicIcon } from '../../web/components/TopicIcon.js';
 import { ApprovalCard } from '../../web/components/ApprovalCard.js';
 import { MarkdownMessage } from '../../web/components/MarkdownMessage.js';
 
@@ -39,4 +40,16 @@ test('code actions retain shell execution, wrapping and localized copy', () => {
   assert.match(shell, /aria-label="自动换行"/);
   assert.match(shell, /aria-label="复制代码"/);
   assert.doesNotMatch(markdown('text'), /在终端运行/);
+});
+
+test('topic icons prioritize starter IDs and recognize generated and historical titles', () => {
+  const icon = (label: string, id?: string, compact = false) =>
+    renderToStaticMarkup(createElement(TopicIcon, { id, label, compact }));
+  assert.match(icon('Git', 'tcp-handshake'), /lucide-network/);
+  assert.match(icon('数据库索引', 'generated-1'), /lucide-database/);
+  assert.match(icon('Database indexes', undefined, true), /lucide-database/);
+  assert.match(icon('神经网络'), /lucide-sparkles/);
+  assert.match(icon('Git 对象模型', undefined, true), /lucide-git-branch/);
+  assert.match(icon('其他主题'), /lucide-lightbulb/);
+  assert.match(icon('Other', undefined, true), /lucide-message-square-text/);
 });

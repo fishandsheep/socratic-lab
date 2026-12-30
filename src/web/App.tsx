@@ -1,5 +1,5 @@
 import type { TutorId, TutorSelection } from '../shared/types.js';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Languages,
   Menu,
@@ -47,17 +47,16 @@ import { useMobilePanes } from './utils/useMobilePanes.js';
 import { useMobileVisualViewport } from './utils/mobileViewport.js';
 import { AuthGate } from './components/AuthGate.js';
 import { Sidebar } from './components/Sidebar.js';
-import {
-  TutorPane,
-  type LabSetupBannerState,
-  type StreamingDraft,
-} from './components/TutorPane.js';
-import { TerminalLab, type TerminalLabHandle } from './components/TerminalLab.js';
+import type { LabSetupBannerState, StreamingDraft } from './components/TutorPane.js';
+import type { TerminalLabHandle } from './components/TerminalLab.js';
 import { LabRepairModal } from './components/LabRepairModal.js';
 import { ProfileModal } from './components/ProfileModal.js';
 import { Tabs, TabsList, TabsTrigger } from './components/knowns/ui/tabs.js';
 import { Sheet } from './components/knowns/ui/sheet.js';
 import { showToast, ToastHost } from './components/ToastHost.js';
+
+const TutorPane = lazy(async () => ({ default: (await import('./components/TutorPane.js')).TutorPane }));
+const TerminalLab = lazy(async () => ({ default: (await import('./components/TerminalLab.js')).TerminalLab }));
 
 const LAB_WIDTH_STORAGE_KEY = 'socratic-lab-terminal-width';
 const SIDEBAR_OPEN_STORAGE_KEY = 'socratic-lab-sidebar-open';
@@ -1339,103 +1338,105 @@ export function App() {
           inert={mobile && mobileTab !== 'tutor'}
           className="mobile-pane @container/workspace relative flex min-h-0 min-w-0 flex-1 flex-col"
         >
-          <TutorPane
-            pendingTutor={pendingTutor}
-            switchingTutor={switchingTutor}
-            onChooseTutor={chooseTutor}
-            locale={locale}
-            onToggleLocale={handleToggleLocale}
-            theme={theme}
-            onToggleTheme={handleToggleTheme}
-            session={activeSession}
-            activeAgentId={effectiveAgentId}
-            activeModelId={effectiveModelId}
-            activeReasoningEffort={effectiveReasoningEffort}
-            activeThinkingEnabled={effectiveThinkingEnabled}
-            activeLearningDepth={effectiveLearningDepth}
-            confirmingDepth={confirmingDepth}
-            aiTopics={aiTopicsByLocale[locale] ?? null}
-            refreshingTopics={refreshingTopics}
-            topicFocusDomain={topicFocusDomain}
-            messages={messages}
-            streaming={streaming}
-            pendingApprovals={pendingApprovals}
-            agents={agents}
-            availableModels={availableModels}
-            availableEfforts={availableEfforts}
-            onRefreshModels={() => probeModels(effectiveAgentId, effectiveModelId ?? null, true)}
-            probingModels={probingAgentId === effectiveAgentId}
-            agentLiveStatus={agentLiveStatus}
-            agentStatusDetail={agentStatusDetail}
-            labSetupNotice={labSetupNotice}
-            errorBanner={errorBanner}
-            draftInput={draftInput}
-            attachedTerminalOutput={attachedTerminalOutput}
-            autoAttachTerminal={autoAttachTerminal}
-            terminalLineCount={terminalLineCount}
-            lastRunCommand={lastRunCommand}
-            liveAnnouncement={liveAnnouncement}
-            onDraftInputChange={setDraftInput}
-            onClearAttachedTerminal={() => setAttachedTerminalOutput(null)}
-            onToggleAutoAttachTerminal={() => setAutoAttachTerminal((v) => !v)}
-            onChangeAgent={(agentId) =>
-              void handleUpdatePreferences({
-                agentId,
-                modelId: null,
-                reasoningEffort: null,
-              })
-            }
-            onChangeModel={(modelId) => void handleUpdatePreferences({ modelId })}
-            onChangeReasoningEffort={(reasoningEffort) =>
-              void handleUpdatePreferences({
-                reasoningEffort,
-                ...(reasoningEffort === 'none'
-                  ? { thinkingEnabled: false }
-                  : !effectiveThinkingEnabled
-                    ? { thinkingEnabled: true }
-                    : {}),
-              })
-            }
-            onToggleThinking={() =>
-              void handleUpdatePreferences({
-                thinkingEnabled: !effectiveThinkingEnabled,
-              })
-            }
-            onOpenProfileModal={() => {
-              setProfileError(null);
-              setProfileModalOpen(true);
-            }}
-            onTopicFocusDomainChange={setTopicFocusDomain}
-            onRefreshTopics={() => void handleRefreshTopics()}
-            onResetTopics={handleResetTopics}
-            onSelectDepth={(depth) => void handleSelectDepth(depth)}
-            onStartConceptSession={handleStartConceptSession}
-            onSendMessage={(text) => void sendMessageInternal(text)}
-            onEditMessage={editMessage}
-            onRetryLastTurn={handleRetryLastTurn}
-            onStreamingSettled={handleStreamingSettled}
-            onPickStarterTopic={handlePickStarterTopic}
-            onSendLastRunOutput={handleSendLastRunOutput}
-            onDismissLastRun={() => setLastRunCommand(null)}
-            onDiagnoseLabSetup={() => {}}
-            onDismissLabSetupNotice={() => setLabSetupNotice(null)}
-            onCancelTurn={() => void handleCancelTurn()}
-            onResolveApproval={handleResolveApproval}
-            onRunInTerminal={handleRunInTerminal}
-            onAskTutorFromVisual={handleAskTutorFromVisual}
-            onQuickVisualize={handleQuickVisualize}
-            onExportNotes={handleExportNotes}
-            onDismissError={() => setErrorBanner(null)}
-            desktopSidebarOpen={desktopSidebarOpen}
-            onToggleDesktopSidebar={handleToggleDesktopSidebar}
-            desktopLabOpen={desktopLabOpen}
-            onToggleDesktopLab={() => setDesktopLabOpen((v) => !v)}
-            isTouchMobile={isTouchMobile}
-            isMobileKeyboardOpen={isMobileKeyboardOpen}
-            mobileViewportHeight={mobileViewportHeight}
-            voiceStatus={voiceStatus}
-            onVoiceStatusChange={setVoiceStatus}
-          />
+          <Suspense fallback={<div className="m-auto text-sm">{t.connecting}</div>}>
+            <TutorPane
+              pendingTutor={pendingTutor}
+              switchingTutor={switchingTutor}
+              onChooseTutor={chooseTutor}
+              locale={locale}
+              onToggleLocale={handleToggleLocale}
+              theme={theme}
+              onToggleTheme={handleToggleTheme}
+              session={activeSession}
+              activeAgentId={effectiveAgentId}
+              activeModelId={effectiveModelId}
+              activeReasoningEffort={effectiveReasoningEffort}
+              activeThinkingEnabled={effectiveThinkingEnabled}
+              activeLearningDepth={effectiveLearningDepth}
+              confirmingDepth={confirmingDepth}
+              aiTopics={aiTopicsByLocale[locale] ?? null}
+              refreshingTopics={refreshingTopics}
+              topicFocusDomain={topicFocusDomain}
+              messages={messages}
+              streaming={streaming}
+              pendingApprovals={pendingApprovals}
+              agents={agents}
+              availableModels={availableModels}
+              availableEfforts={availableEfforts}
+              onRefreshModels={() => probeModels(effectiveAgentId, effectiveModelId ?? null, true)}
+              probingModels={probingAgentId === effectiveAgentId}
+              agentLiveStatus={agentLiveStatus}
+              agentStatusDetail={agentStatusDetail}
+              labSetupNotice={labSetupNotice}
+              errorBanner={errorBanner}
+              draftInput={draftInput}
+              attachedTerminalOutput={attachedTerminalOutput}
+              autoAttachTerminal={autoAttachTerminal}
+              terminalLineCount={terminalLineCount}
+              lastRunCommand={lastRunCommand}
+              liveAnnouncement={liveAnnouncement}
+              onDraftInputChange={setDraftInput}
+              onClearAttachedTerminal={() => setAttachedTerminalOutput(null)}
+              onToggleAutoAttachTerminal={() => setAutoAttachTerminal((v) => !v)}
+              onChangeAgent={(agentId) =>
+                void handleUpdatePreferences({
+                  agentId,
+                  modelId: null,
+                  reasoningEffort: null,
+                })
+              }
+              onChangeModel={(modelId) => void handleUpdatePreferences({ modelId })}
+              onChangeReasoningEffort={(reasoningEffort) =>
+                void handleUpdatePreferences({
+                  reasoningEffort,
+                  ...(reasoningEffort === 'none'
+                    ? { thinkingEnabled: false }
+                    : !effectiveThinkingEnabled
+                      ? { thinkingEnabled: true }
+                      : {}),
+                })
+              }
+              onToggleThinking={() =>
+                void handleUpdatePreferences({
+                  thinkingEnabled: !effectiveThinkingEnabled,
+                })
+              }
+              onOpenProfileModal={() => {
+                setProfileError(null);
+                setProfileModalOpen(true);
+              }}
+              onTopicFocusDomainChange={setTopicFocusDomain}
+              onRefreshTopics={() => void handleRefreshTopics()}
+              onResetTopics={handleResetTopics}
+              onSelectDepth={(depth) => void handleSelectDepth(depth)}
+              onStartConceptSession={handleStartConceptSession}
+              onSendMessage={(text) => void sendMessageInternal(text)}
+              onEditMessage={editMessage}
+              onRetryLastTurn={handleRetryLastTurn}
+              onStreamingSettled={handleStreamingSettled}
+              onPickStarterTopic={handlePickStarterTopic}
+              onSendLastRunOutput={handleSendLastRunOutput}
+              onDismissLastRun={() => setLastRunCommand(null)}
+              onDiagnoseLabSetup={() => {}}
+              onDismissLabSetupNotice={() => setLabSetupNotice(null)}
+              onCancelTurn={() => void handleCancelTurn()}
+              onResolveApproval={handleResolveApproval}
+              onRunInTerminal={handleRunInTerminal}
+              onAskTutorFromVisual={handleAskTutorFromVisual}
+              onQuickVisualize={handleQuickVisualize}
+              onExportNotes={handleExportNotes}
+              onDismissError={() => setErrorBanner(null)}
+              desktopSidebarOpen={desktopSidebarOpen}
+              onToggleDesktopSidebar={handleToggleDesktopSidebar}
+              desktopLabOpen={desktopLabOpen}
+              onToggleDesktopLab={() => setDesktopLabOpen((v) => !v)}
+              isTouchMobile={isTouchMobile}
+              isMobileKeyboardOpen={isMobileKeyboardOpen}
+              mobileViewportHeight={mobileViewportHeight}
+              voiceStatus={voiceStatus}
+              onVoiceStatusChange={setVoiceStatus}
+            />
+          </Suspense>
         </div>
 
         {/* Hairline Desktop Draggable Resize Handle */}
@@ -1463,16 +1464,18 @@ export function App() {
           inert={mobile && mobileTab !== 'terminal'}
           className={`lab-panel mobile-pane mobile-lab flex min-h-0 min-w-0 ${desktopLabOpen ? 'lg:flex lg:w-[var(--lab-w)] lg:flex-none' : 'lg:hidden'}`}
         >
-          <TerminalLab
-            ref={terminalRef}
-            locale={locale}
-            sessionId={activeSessionId}
-            visible={mobile ? mobileTab === 'terminal' : desktopLabOpen}
-            onShareOutput={handleShareTerminalOutput}
-            onGuestAskTutor={handleGuestAskTutor}
-            onEnvironmentChange={setLabEnv}
-            onOutputLineCountChange={setTerminalLineCount}
-          />
+          <Suspense fallback={<div className="m-auto text-sm">{t.connecting}</div>}>
+            <TerminalLab
+              ref={terminalRef}
+              locale={locale}
+              sessionId={activeSessionId}
+              visible={mobile ? mobileTab === 'terminal' : desktopLabOpen}
+              onShareOutput={handleShareTerminalOutput}
+              onGuestAskTutor={handleGuestAskTutor}
+              onEnvironmentChange={setLabEnv}
+              onOutputLineCountChange={setTerminalLineCount}
+            />
+          </Suspense>
         </div>
       </div>
 

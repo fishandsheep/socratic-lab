@@ -2,6 +2,7 @@ import { speechRoutes } from './tts.js';
 import type { TutorId, TutorSelection } from '../shared/types.js';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
+import { compress } from 'hono/compress';
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import type {
@@ -649,10 +650,11 @@ export function createApp(deps: AppDependencies): Hono {
   app.route('/api', api);
 
   // Production static SPA serving (dist/web)
-  if (staticDir && existsSync(staticDir)) {
+  if (staticDir) {
     const rootResolved = resolve(staticDir);
     const indexPath = join(rootResolved, 'index.html');
 
+    app.use('/assets/*', compress());
     app.get('*', (c) => {
       if (c.req.path.startsWith('/api/')) {
         return c.json({ error: 'Not Found' }, 404);
